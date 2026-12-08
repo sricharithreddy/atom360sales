@@ -9403,7 +9403,7 @@ function atherProductRef() {
     },
     {
       model: "Konarc", isNew: true, segment: "Electric scooter · new on the EL platform", price: atherBand(["Konarc"]),
-      specs: ["New: Ather's first scooter on the EL platform, launched 29 Aug 2026", "S 100 km (2.1 kWh) · S 125 km · S 161 km (IDC range)",
+      specs: ["New: Ather's first scooter on the EL platform, launched Aug 2026", "S 100 km (2.1 kWh) · S 125 km · S 161 km (IDC range)",
         `From ${formatINR(Math.min(...findModel("Konarc").variants.map(v => v.exShowroom)))} ex-showroom, after the ${OEM.subsidy.name} subsidy`,
         "Portable charger in the box · Ather Grid fast charging",
         `${pack} ${atherPackRange(["Konarc"])} (approx)`,
