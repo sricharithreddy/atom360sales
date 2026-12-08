@@ -2,8 +2,8 @@ import React, { useState, useRef } from "react";
 import { leadsFor } from "../data/epicRiverLeads.js";
 import { stockFor, unitsOf, PUNE_STORES, STOCK_VARIANTS, STOCK_COLOURS } from "../data/epicRiverInventory.js";
 import {
-  OEM, IS_HYUNDAI, VEHICLE, VEHICLES, Vehicle, Vehicles, testNoun, testNounPlural, TestNoun, TestNounPlural, TEST_TITLE,
-  BRAND, DEALER, MODEL_NAMES, findModel, findVariant, onRoadPrice, priceRange,
+  OEM, IS_HYUNDAI, IS_ATHER, IS_MULTI_MODEL, VEHICLE, VEHICLES, Vehicle, Vehicles, testNoun, testNounPlural, TestNoun, TestNounPlural, TEST_TITLE,
+  BRAND, DEALER, MODEL_NAMES, findModel, findVariant, onRoadPrice, priceRange, softwarePackPrice, ADD_ONS,
 } from "../oem/index.js";
 import { MetricBox, MetricGrid } from "../ui/MetricGlass.jsx";
 import {
@@ -34,9 +34,11 @@ const F = "'Inter', -apple-system, system-ui, sans-serif";
 
 /* ---------------- OEM switch ----------------
    The app runs as one OEM at a time (src/oem — River scooters by default, Hyundai cars with
-   ?oem=hyundai). `O(river, hyundai)` picks the sample content written for each; everything that
-   can come from the OEM config or the shared data modules does. River output is unchanged. */
-const O = (river, hyundai) => (IS_HYUNDAI ? hyundai : river);
+   ?oem=hyundai, Ather scooters with ?oem=ather). `O(river, hyundai, ather)` picks the sample content
+   written for each; Ather falls back to the River (2W-EV) value only where that value is generic
+   (no Indie / River Care / Pune content). Everything that can come from the OEM config or the
+   shared data modules does. River and Hyundai output are unchanged. */
+const O = (river, hyundai, ather = river) => (IS_HYUNDAI ? hyundai : IS_ATHER ? ather : river);
 const Car = IS_HYUNDAI ? CarIcon : Bike;
 // The two demo stores (L014 / L015): River = Aundh / Shivaji Nagar, Hyundai = Kondapur / Banjara Hills.
 const BR_A = Object.keys(PUNE_STORES).find(k => PUNE_STORES[k] === "L014");
@@ -54,6 +56,27 @@ function splitModel(label) {
 const onRoadOf = (label) => { const { model, variant } = splitModel(label); return onRoadPrice(model, variant)?.total ?? null; };
 // "₹14–16 L" style budget band around a car-sized value.
 const lakhBand = (v) => `\u20b9${Math.max(1, Math.floor(v / 1e5) - 1)}\u2013${Math.ceil(v / 1e5) + 1} L`;
+// "₹1.4–1.6 L" style band around a scooter-sized value (Ather).
+const scooterBand = (v) => `\u20b9${(Math.floor(v / 1e4) / 10 - 0.1).toFixed(1)}\u2013${(Math.ceil(v / 1e4) / 10).toFixed(1)} L`;
+/* ---- Ather add-ons (src/oem/ather.js) ----
+   AtherStack Pro is priced per variant (0 = included, on the 450 Apex); Eight70 and the extended
+   vehicle warranty are the paid protection plans (looked up by `id`, not River's slot keys). */
+const ATHER_PACK = (OEM.softwarePacks || [])[0] || null;
+const packOf = (label) => { const { model, variant } = splitModel(label); return softwarePackPrice(model, variant) ?? null; };
+const planById = (id) => OEM.protectionPlans.find(p => p.id === id) || {};
+const addOnAmount = (key) => (ADD_ONS.find(a => a.key === key) || {}).amount || 0;
+// Ather: the model is new on the market (Konarc) — shown as a "New" tag wherever a model list is.
+const isNewModel = (name) => !!findModel(name)?.isNew;
+function NewTag() {
+  return <span style={{ fontFamily: F, fontSize: 9, fontWeight: 800, color: "#fff", background: C.green,
+    borderRadius: 5, padding: "1px 5px", letterSpacing: 0.3, flexShrink: 0 }}>NEW</span>;
+}
+// Lays a model name out next to its NEW tag (Ather only, so River / Hyundai rows render as before).
+const NEW_ROW = IS_ATHER ? { display: "flex", alignItems: "center", gap: 6 } : {};
+// Ather Space wording for timelines / templates (River and Hyundai keep "showroom").
+const SHOWROOM = O("showroom", "showroom", OEM.storeFormatName);
+// Scooter list prices read to the rupee ("₹99,999", not "₹100k").
+const rupeeExact = (n) => (Number.isFinite(n) ? `₹${Math.round(n).toLocaleString("en-IN")}` : "—");
 const shadow = "0 1px 3px rgba(0,0,0,0.07), 0 6px 18px rgba(0,0,0,0.075)";
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const inr = (n) =>
@@ -138,24 +161,25 @@ function flatten(node, out = []) {
    a note back to the rep — a bare "declined" teaches nobody anything. */
 const ACTIONS = [
   { id: 1, kind: "discount", type: "Needs Discount Approval", Icon: IndianRupee, tone: "#4F5A7D",
-    raisedBy: "Arjun Nair", customerId: null, customer: "George Thomas", model: O("Indie 750W + Plus Two", "Creta SX Premium MT Petrol"),
-    ask: O(4500, 38000), cap: DISCOUNT_CAP, age: "2h", urgent: true,
+    raisedBy: "Arjun Nair", customerId: null, customer: "George Thomas", model: O("Indie 750W + Plus Two", "Creta SX Premium MT Petrol", "Rizta Z 3.7 kWh"),
+    ask: O(4500, 38000, 4500), cap: DISCOUNT_CAP, age: "2h", urgent: true,
     detail: O("Delivery-fleet operator — 3 scooters under discussion for last-mile riders. Customer wants the same rate on all three.",
-      "Corporate fleet — 3 cars under discussion for the regional sales team. Customer wants the same rate on all three.") },
+      "Corporate fleet — 3 cars under discussion for the regional sales team. Customer wants the same rate on all three.",
+      "Home-healthcare company — 3 Riztas with AtherStack Pro for its field nurses. Customer wants the same rate on all three.") },
   { id: 2, kind: "discount", type: "Needs Discount Approval", Icon: IndianRupee, tone: "#4F5A7D",
-    raisedBy: "Kiran Bhat", customer: "Deepa Menon", model: O("Indie 750W + Plus Five", "Alcazar Signature"),
-    ask: O(3200, 32000), cap: DISCOUNT_CAP, age: "5h", urgent: false,
+    raisedBy: "Kiran Bhat", customer: "Deepa Menon", model: O("Indie 750W + Plus Five", "Alcazar Signature", "450X 3.7 kWh"),
+    ask: O(3200, 32000, 3500), cap: DISCOUNT_CAP, age: "5h", urgent: false,
     detail: "Matching a written quote from another dealer. Customer has shown the quote." },
   { id: 3, kind: "stuck", type: "Deal Stuck / No Progress", Icon: Clock, tone: "#4F5A7D",
-    raisedBy: "Divya Pillai", customer: "Farhan Khan", model: O("Indie 750W + Plus Five", "Alcazar Signature"),
+    raisedBy: "Divya Pillai", customer: "Farhan Khan", model: O("Indie 750W + Plus Five", "Alcazar Signature", "Rizta S 3.7 kWh"),
     age: "1d", urgent: true,
     detail: "Booked on the 6th, RC still not issued and delivery has slipped twice. Customer has a family trip booked and is threatening to cancel." },
   { id: 4, kind: "complaint", type: "Customer Complaint", Icon: MessageSquare, tone: "#4F5A7D",
-    raisedBy: "Meera Iyer", customer: "Anita Shetty", model: O("Indie 480W + Plus Two", "Venue HX8"),
+    raisedBy: "Meera Iyer", customer: "Anita Shetty", model: O("Indie 480W + Plus Two", "Venue HX8", "Konarc S 125 km"),
     age: "6h", urgent: false,
     detail: "Accessories fitted are not the ones quoted. Customer wants a refund or the correct set." },
   { id: 5, kind: "pricing", type: "Pricing Exception", Icon: ShieldAlert, tone: "#4F5A7D",
-    raisedBy: "Rahul Kumar", customer: "Vikram Rao", model: O("Indie 750W", "Creta King IVT Petrol"),
+    raisedBy: "Rahul Kumar", customer: "Vikram Rao", model: O("Indie 750W", "Creta King IVT Petrol", "Rizta Z 2.9 kWh"),
     ask: O(5500, 55000), cap: 0, age: "3h", urgent: false,
     detail: O("Evaluator valued the trade-in (2019 Honda Activa, petrol) at Rs 28,000; customer will not go below Rs 33,500. Deal is otherwise closed.",
       "Evaluator valued the trade-in (2019 Maruti Suzuki Dzire) at Rs 4.1 L; customer will not go below Rs 4.65 L. Deal is otherwise closed.") },
@@ -171,9 +195,12 @@ const STAGES = ["New", "Qualified", "Ready to Book", "Booking", "Retailed", "Del
 // charger (750W / 480W) and the River Care plan; Hyundai's is catalogue model + variant labels.
 // Downstream code splits them with splitModel().
 const MODELS = O(["Indie 750W", "Indie 750W + Plus Two", "Indie 750W", "Indie 480W", "Indie 750W + Plus Five", "Indie 480W + Plus Two"],
-  ["Creta SX MT Petrol", "Venue HX6", "Exter HX6 AMT", "Verna HX6", "Alcazar Prestige", "Creta EX(O) IVT Petrol", "i20 Asta", "Grand i10 Nios Sportz"]);
+  ["Creta SX MT Petrol", "Venue HX6", "Exter HX6 AMT", "Verna HX6", "Alcazar Prestige", "Creta EX(O) IVT Petrol", "i20 Asta", "Grand i10 Nios Sportz"],
+  // Ather: catalogue "model variant" labels, Rizta-heavy like the real mix.
+  ["Rizta Z 3.7 kWh", "Rizta S 2.9 kWh", "Konarc S 125 km", "450X 3.7 kWh", "Rizta Z 2.9 kWh", "Konarc S 100 km", "Rizta S 3.7 kWh", "450X 2.9 kWh"]);
 // Lead sources for the hand-written leads.
-const HW_SOURCES = O(["Website", "BikeDekho", "Walk-in", "Referral", "OLX"], ["Website", "CarDekho", "Walk-in", "Referral", "OLX"]);
+const HW_SOURCES = O(["Website", "BikeDekho", "Walk-in", "Referral", "OLX"], ["Website", "CarDekho", "Walk-in", "Referral", "OLX"],
+  ["Ather website", "BikeDekho", "Walk-in", "Referral", "Ather app"]);
 const CUSTOMERS = ["Lakshmi Narayan","Ravi Teja","Neha Verma","Amit Joshi","Sneha Kulkarni",
   "Farhan Khan","Priya Desai","Vikram Rao","Anita Shetty","George Thomas","Meena Rao","Deepa Menon",
   "Sanjay Gupta","Kavya Iyer","Rohit Sharma","Nisha Patel","Arun Das","Pooja Nair"];
@@ -190,8 +217,10 @@ const LEADS = (() => {
         const model = MODELS[Math.floor(rnd() * MODELS.length)];
         const rv = rnd();
         // Hyundai: the catalogue on-road price, ±3% for colour / accessories / offers.
+        // Ather: catalogue on-road (subsidy already in ex-showroom) plus AtherStack Pro on most deals.
         const value = O(Math.round((162700 + rv * 14000) / 100) * 100,
-          Math.round((onRoadOf(model) || 1200000) * (0.97 + rv * 0.06) / 1000) * 1000);
+          Math.round((onRoadOf(model) || 1200000) * (0.97 + rv * 0.06) / 1000) * 1000,
+          Math.round(((onRoadOf(model) || 150000) + (rv > 0.4 ? packOf(model) || 0 : 0)) / 100) * 100);
         const days = 1 + Math.floor(rnd() * 21);
         const phone = "+91 9" + String(Math.floor(rnd() * 900000000) + 100000000);
         const source = HW_SOURCES[Math.floor(rnd() * 5)];
@@ -200,7 +229,7 @@ const LEADS = (() => {
         const rb = rnd();
         out.push({
           id: id++, ownerId: se.id, owner: se.name, name, model, stage, value, days, phone, source, commPref, exchange, finance,
-          budget: O(`\u20b91.${5 + Math.floor(rb * 3)}\u20131.8 L`, lakhBand(value)),
+          budget: O(`\u20b91.${5 + Math.floor(rb * 3)}\u20131.8 L`, lakhBand(value), scooterBand(value)),
           testDrive: stage === "Ready to Book" ? (rnd() > 0.5 ? "Done \u00b7 showroom" : "Not yet") : "Done \u00b7 showroom",
           docs: stage === "Retailed" || stage === "Delivered" ? 6 : stage === "Booking" ? 2 + Math.floor(rnd() * 3) : 0,
           timeline: [
@@ -232,10 +261,11 @@ const LEADS = (() => {
     const stage = a.kind === "stuck" ? "Booking" : "Ready to Book";
     LEADS.push({
       id: id++, ownerId: ownerId(a.raisedBy), owner: a.raisedBy, name: a.customer, model: a.model,
-      stage, value: O(a.ask ? Math.max(166700, a.ask * 32) : 176700, Math.round((onRoadOf(a.model) || 1650000) / 1000) * 1000), days: 6,
+      stage, value: O(a.ask ? Math.max(166700, a.ask * 32) : 176700, Math.round((onRoadOf(a.model) || 1650000) / 1000) * 1000,
+        Math.round(((onRoadOf(a.model) || 150000) + (packOf(a.model) || 0)) / 100) * 100), days: 6,
       phone: "+91 98" + String(20000000 + a.id * 137).padStart(8, "0"),
       source: "Referral", commPref: "phone", exchange: a.kind === "pricing", finance: true,
-      budget: O("\u20b91.6\u20131.8 L", lakhBand(onRoadOf(a.model) || 1650000)), testDrive: "Done \u00b7 showroom",
+      budget: O("\u20b91.6\u20131.8 L", lakhBand(onRoadOf(a.model) || 1650000), scooterBand((onRoadOf(a.model) || 150000) + (packOf(a.model) || 0))), testDrive: "Done \u00b7 showroom",
       docs: stage === "Booking" ? 3 : 0,
       next: stage === "Booking" ? "Confirm allocation and documents" : "Collect booking amount",
       timeline: [
@@ -299,9 +329,17 @@ const poolFollowUp = (iso) => { if (!iso) return "—"; const d = -poolDaysAgo(i
       const owner = nameOfId[ownerId];
       const cre = POOL_CRE[p.store];
       // Hyundai: catalogue on-road price + the protection plan sold with it.
+      // Ather: on-road + plan (Eight70 / extended warranty) + AtherStack Pro if taken (0 on the Apex,
+      // where it is included) + the paid add-ons on the booking (helmets, accessories, extra charger).
       const value = IS_HYUNDAI
         ? Math.round(((onRoadPrice(p.model, p.variant)?.total || 1200000)
           + ((OEM.protectionPlans.find(x => x.name === p.plan) || {}).price || 0)) / 1000) * 1000
+        : IS_ATHER
+        ? Math.round(((onRoadPrice(p.model, p.variant)?.total || 150000)
+          + ((OEM.protectionPlans.find(x => x.name === p.plan) || {}).price || 0)
+          + (p.stackPro ? softwarePackPrice(p.model, p.variant) || 0 : 0)
+          + (p.addOns || []).filter(k => k !== (OEM.protectionPlans.find(x => x.name === p.plan) || {}).id)
+            .reduce((n, k) => n + addOnAmount(k), 0)) / 100) * 100
         : Math.round(((p.variant.startsWith("750W") ? 166748 : 162748)
           + (p.variant.includes("Plus Five") ? 9912 : p.variant.includes("Plus Two") ? 5899 : 0)) / 100) * 100;
       const token = `₹${(p.bookingAmount || OEM.bookingAmount).toLocaleString("en-IN")}`;
@@ -311,11 +349,11 @@ const poolFollowUp = (iso) => { if (!iso) return "—"; const d = -poolDaysAgo(i
       p.calls.forEach(c => ev.push({ at: t(c.at),
         what: c.connected ? `Call connected (${poolDur(c.durationSec)}) — ${c.comment}` : `${c.outcome} — ${c.comment}`,
         who: c.by === p.se ? `${p.se.split(" ")[0]} · SE` : `${cre.split(" ")[0]} · CRE` }));
-      if (p.testRideAt) ev.push({ at: t(p.testRideAt), what: `${TestNoun} completed at ${p.storeName} showroom`, who: `${owner.split(" ")[0]} · SE` });
+      if (p.testRideAt) ev.push({ at: t(p.testRideAt), what: `${TestNoun} completed at ${p.storeName} ${SHOWROOM}`, who: `${owner.split(" ")[0]} · SE` });
       if (p.bookingAmount) ev.push({ at: (t(p.testRideAt || p.createdAt) + t(p.lastActivityAt)) / 2,
         what: `Booking amount ${token} received · ${p.colour}`, who: `${owner.split(" ")[0]} · SE` });
       if (p.stage === "retailed") ev.push({ at: t(p.lastActivityAt) + 1, what: "Invoice raised — RTO registration in progress", who: `${owner.split(" ")[0]} · SE` });
-      if (p.stage === "delivered") ev.push({ at: t(p.lastActivityAt) + 1, what: `Delivered at ${p.storeName} showroom`, who: `${owner.split(" ")[0]} · SE` });
+      if (p.stage === "delivered") ev.push({ at: t(p.lastActivityAt) + 1, what: `Delivered at ${p.storeName} ${SHOWROOM}`, who: `${owner.split(" ")[0]} · SE` });
       if (p.stage === "lost") ev.push({ at: t(p.lastActivityAt) + 1,
         what: `Marked lost — ${p.lostReason}${p.lostTo ? ` (${p.lostTo})` : ""}`, who: `${(p.se || cre).split(" ")[0]} · ${p.se ? "SE" : "CRE"}` });
       const note = p.note.includes("₹—") ? `Booked with ${token} token.` : p.note;
@@ -328,13 +366,14 @@ const poolFollowUp = (iso) => { if (!iso) return "—"; const d = -poolDaysAgo(i
         phone: p.phone, source: p.source, store: p.store, storeName: p.storeName, locality: p.locality,
         commPref: ["Facebook Ad", "Instagram Ad", "OLX"].includes(p.source) || (i % 4 === 1) ? "whatsapp" : "phone",
         exchange: !!p.exchange, finance: !!p.finance, exchangeInfo: p.exchange, financeInfo: p.finance,
-        budget: p.finance ? `EMI · ₹${(p.finance.amount / 100000).toFixed(1)} L loan` : IS_HYUNDAI ? lakhBand(value) : value > 170000 ? "₹1.7–1.8 L" : "₹1.6–1.7 L",
+        budget: p.finance ? `EMI · ₹${(p.finance.amount / 100000).toFixed(1)} L loan` : IS_HYUNDAI ? lakhBand(value) : IS_ATHER ? scooterBand(value) : value > 170000 ? "₹1.7–1.8 L" : "₹1.6–1.7 L",
         testDrive: p.testRideAt ? `Done · ${poolDate(p.testRideAt)}` : late >= 4 ? "Done · showroom" : p.stage === "interested" ? "To be scheduled" : "Not yet",
         docs: ["retailed", "delivered"].includes(p.stage) ? 6 : p.stage === "booking" ? 2 + (i % 3) : p.stage === "test_ride" && p.finance ? 1 : 0,
         next: p.stage === "delivered" && poolDaysAgo(p.lastActivityAt) > 10 ? `First service reminder at ${O("1,000", "1,500")} km` : POOL_NEXT[p.stage],
         followUp: poolFollowUp(p.followUpAt), followUpAt: p.followUpAt, colour: p.colour, rating: p.rating,
         lostReason: p.lostReason, lostAt: p.lostAt ? POOL_STAGE[p.lostAt] : null, lostTo: p.lostTo,
         calls: p.calls, connectedCalls: connected, cre, seName: p.se,
+        ...(IS_ATHER ? { plan: p.plan, stackPro: p.stackPro, addOnKeys: p.addOns } : {}),
         createdAt: p.createdAt, lastActivityAt: p.lastActivityAt, testRideAt: p.testRideAt,
         status: p.stage === "lost" ? (poolDaysAgo(p.lastActivityAt) <= 90 ? "Lost <3m" : "Lost <6m")
           : ["new", "attempted"].includes(p.stage) ? "Pre-Qualification"
@@ -381,10 +420,25 @@ LEADS.forEach(l => {
   const plan = (k) => (OEM.protectionPlans.find(x => x.key === k) || {}).price || 0;
   l.warrantyBill = !l.warranty ? 0 : IS_HYUNDAI
     ? [plan("ew4"), plan("ew5"), plan("sot")][(l.id * 13) % 3]
+    : IS_ATHER ? [planById("eight70").price, planById("ewv").price][(l.id * 13) % 2]
     : ((l.id * 13) % 8 < 5 ? 5899 : 9912);
   l.coatingBill = l.coating ? O(900 + ((l.id * 17) % 6) * 150, 6000 + ((l.id * 17) % 6) * 1500) : 0;
   l.insuranceBill = l.insurance ? O(9800 + ((l.id * 19) % 10) * 250, 26000 + ((l.id * 19) % 10) * 1600) : 0;
   l.financeBill = l.finance ? Math.round(l.value * 0.7) : 0;
+  // Ather add-ons, each a real product at its config price: AtherStack Pro (per variant; not an
+  // incentive line on the Apex, where it ships included), Eight70, the extended vehicle warranty
+  // and the Halo / Halo Bit smart helmets. Accessories, insurance and finance reuse the lines above.
+  if (IS_ATHER) {
+    const pack = packOf(l.model) || 0;
+    l.stackPro = pack > 0 && (l.id * 7877) % 10 < 6;
+    l.stackProBill = l.stackPro ? pack : 0;
+    l.eight70 = (l.id * 49157) % 10 < 3;
+    l.eight70Bill = l.eight70 ? planById("eight70").price : 0;
+    l.ewv = !l.eight70 && (l.id * 92821) % 10 < 2;
+    l.ewvBill = l.ewv ? planById("ewv").price : 0;
+    l.halo = (l.id * 32452843) % 10 < 3;
+    l.haloBill = l.halo ? addOnAmount((l.id * 11) % 3 ? "halo_bit" : "halo") : 0;
+  }
 });
 
 const LEAD_VALUE_BY_OWNER = LEADS.reduce((m, l) => {
@@ -883,11 +937,50 @@ const MODEL_PERF = O([
   { model: "Grand i10 Nios", target: 3, variants: [
     { name: "Magna / Sportz", retailed: 3, booking: 3 },
   ]},
+], [
+  // Ather: OEM targets per model; the rows under each are its real variants (battery / range) with
+  // no target of their own. Totals match the team board (target 134, retail 98, bookings 124).
+  // Konarc is new (launched Aug 2026, deliveries since Sep) — its target is the launch allocation.
+  { model: "Rizta", target: 64, variants: [
+    { name: "S 2.9 kWh", retailed: 14, booking: 18 },
+    { name: "Z 2.9 kWh", retailed: 10, booking: 13 },
+    { name: "S 3.7 kWh", retailed: 8, booking: 10 },
+    { name: "Z 3.7 kWh", retailed: 16, booking: 20 },
+  ]},
+  { model: "Konarc", target: 30, variants: [
+    { name: "S 100 km", retailed: 9, booking: 12 },
+    { name: "S 125 km", retailed: 8, booking: 10 },
+    { name: "S 161 km", retailed: 4, booking: 6 },
+  ]},
+  { model: "450X", target: 26, variants: [
+    { name: "2.9 kWh", retailed: 8, booking: 10 },
+    { name: "3.7 kWh", retailed: 11, booking: 14 },
+  ]},
+  { model: "450S", target: 8, variants: [
+    { name: "2.9 kWh", retailed: 6, booking: 7 },
+  ]},
+  { model: "450 Apex", target: 6, variants: [
+    { name: "3.7 kWh", retailed: 4, booking: 4 },
+  ]},
 ]);
-// Average on-road realisation per unit (River: across River Care plans; Hyundai: across trims).
+// Ather: realisation per unit, per VARIANT = catalogue on-road (subsidy already netted off) plus
+// AtherStack Pro at a 60% attach rate (0 on the Apex, where it is included). Rounded to ₹100.
+const variantUnit = (model, variant) => {
+  const p = onRoadPrice(model, variant);
+  return p ? Math.round((p.total + 0.6 * (softwarePackPrice(model, variant) || 0)) / 100) * 100 : 0;
+};
+if (IS_ATHER) MODEL_PERF.forEach(m => m.variants.forEach(v => { v.unit = variantUnit(m.model, v.name); }));
+// Average on-road realisation per unit (River: across River Care plans; Hyundai: across trims;
+// Ather: per variant, `v.unit` above — the model figure is the retail-weighted average of those).
 const AVG_UNIT = O({ "Indie 750W": 170600, "Indie 480W": 166300 },
   { Creta: 1720000, Venue: 1180000, Exter: 890000, i20: 980000, Verna: 1650000, Alcazar: 2150000,
-    "Creta Electric": 2250000, "Grand i10 Nios": 780000 });
+    "Creta Electric": 2250000, "Grand i10 Nios": 780000 },
+  Object.fromEntries(MODEL_PERF.map(m => { const r = m.variants.reduce((n, v) => n + v.retailed, 0);
+    return [m.model, r ? Math.round(m.variants.reduce((n, v) => n + v.retailed * v.unit, 0) / r) : 0]; })));
+// Value of a variant row / a model row. River and Hyundai: units × the model average (unchanged);
+// Ather: units × each variant's own price, so the variant rows add up to the model row.
+const unitOf = (m, v) => (v.unit || AVG_UNIT[m.model]);
+const modelValue = (m) => m.variants.reduce((n, v) => n + v.retailed * unitOf(m, v), 0);
 
 
 const ModelHead = () => (
@@ -911,14 +1004,14 @@ function ModelDashboard() {
     const ret = m.variants.reduce((n, v) => n + v.retailed, 0);
     const bk = m.variants.reduce((n, v) => n + v.booking, 0);
     return { target: a.target + m.target, retailed: a.retailed + ret, booking: a.booking + bk,
-      value: a.value + ret * AVG_UNIT[m.model] };
+      value: a.value + (IS_ATHER ? modelValue(m) : ret * AVG_UNIT[m.model]) };
   }, { target: 0, retailed: 0, booking: 0, value: 0 });
 
   return (
     <div style={{ padding: "14px 14px 90px" }}>
       <div style={{ fontFamily: F, fontWeight: 800, fontSize: 15.5, color: C.ink }}>Model performance</div>
       <div style={{ fontFamily: F, fontSize: 11.5, color: C.sub, marginTop: 1, marginBottom: 13 }}>
-        {O("Tap a charger variant to see its River Care split.", "Tap a model to see its variants.")}
+        {O("Tap a charger variant to see its River Care split.", "Tap a model to see its variants.", "Tap a model to see its variants.")}
       </div>
       <MetricGrid testid="model-metrics" style={{ marginBottom: 12 }}>
         <MetricBox span hero label="Retail" value={tot.retailed} after={`/ ${tot.target}`}
@@ -939,6 +1032,7 @@ function ModelDashboard() {
                 <span style={{ flex: 1, display: "flex", alignItems: "center", gap: 6, paddingLeft: 5 }}>
                   {isOpen ? <ChevronDown size={12} color={C.faint} /> : <ChevronRight size={12} color={C.faint} />}
                   <span style={{ fontFamily: F, fontSize: 13, fontWeight: 700, color: C.ink }}>{m.model}</span>
+                  {isNewModel(m.model) && <NewTag />}
                 </span>
                 <span style={{ width: 42, textAlign: "center", fontFamily: F, fontSize: 12.5,
                   fontWeight: 600, color: C.sub }}>{m.target}</span>
@@ -951,7 +1045,7 @@ function ModelDashboard() {
                 <span style={{ width: 42, textAlign: "center", fontFamily: F, fontSize: 12.5,
                   fontWeight: 600, color: C.sub }}>{bk}</span>
                 <span style={{ width: 62, textAlign: "right", paddingRight: 4, fontFamily: F,
-                  fontSize: 11.5, fontWeight: 700, color: C.ink }}>{inr(ret * AVG_UNIT[m.model])}</span>
+                  fontSize: 11.5, fontWeight: 700, color: C.ink }}>{inr(IS_ATHER ? modelValue(m) : ret * AVG_UNIT[m.model])}</span>
               </div>
               {isOpen && m.variants.map(v => (
                 <div key={v.name} style={{ display: "flex", alignItems: "center", padding: "9px 0",
@@ -966,7 +1060,7 @@ function ModelDashboard() {
                   <span style={{ width: 42, textAlign: "center", fontFamily: F, fontSize: 12.5,
                     color: C.sub }}>{v.booking}</span>
                   <span style={{ width: 62, textAlign: "right", paddingRight: 4, fontFamily: F,
-                    fontSize: 11, color: C.sub }}>{inr(v.retailed * AVG_UNIT[m.model])}</span>
+                    fontSize: 11, color: C.sub }}>{inr(v.retailed * unitOf(m, v))}</span>
                 </div>
               ))}
             </React.Fragment>
@@ -1152,8 +1246,8 @@ function reportRows(key) {
     MODEL_PERF.forEach(m => {
       const ret = m.variants.reduce((n, v) => n + v.retailed, 0);
       const bk = m.variants.reduce((n, v) => n + v.booking, 0);
-      out.push([m.model, "", m.target, ret, bk, ret * AVG_UNIT[m.model]]);
-      m.variants.forEach(v => out.push([m.model, v.name, "", v.retailed, v.booking, v.retailed * AVG_UNIT[m.model]]));
+      out.push([m.model, "", m.target, ret, bk, IS_ATHER ? modelValue(m) : ret * AVG_UNIT[m.model]]);
+      m.variants.forEach(v => out.push([m.model, v.name, "", v.retailed, v.booking, v.retailed * unitOf(m, v)]));
     });
     return out;
   }
@@ -1221,7 +1315,7 @@ function printPdf(name, rows) {
 function ReportsScreen({ showToast }) {
   const REPORTS = [
     { key: "target", name: "Target achievement", note: "SM / TL / SE rollup with value" },
-    { key: "model", name: "Model performance", note: O("Indie variant and River Care split against OEM target", "Model and variant split against OEM target") },
+    { key: "model", name: "Model performance", note: O("Indie variant and River Care split against OEM target", "Model and variant split against OEM target", "Model and variant split against OEM target") },
     { key: "funnel", name: "Funnel by person", note: "Leads through delivered, plus losses" },
     { key: "escal", name: "Escalations and approvals", note: "Decisions taken, with notes" },
     { key: "walletbill", name: "Wallet billing", note: "Per-customer SMS, WhatsApp and call cost — cross-check against the Wallet invoice" },
@@ -1388,7 +1482,131 @@ const PRODUCT_REF = O([
     ],
     articles: [{ title: "Why the turbo variant sells itself on a drive", mins: 4 }],
   },
-]);
+], ATHER_PRODUCT_REF());
+
+/* Ather battle cards. Prices, ranges, chargers and the AtherStack Pro / Eight70 / PM E-DRIVE figures
+   come from the catalogue (src/oem/atherCatalogue.js, ather.js); the pitch and rival lines are sales
+   copy. The River Indie appears only as a rival. */
+function ATHER_PRODUCT_REF() {
+  if (!IS_ATHER) return [];
+  const L = (n) => `₹${(n / 1e5).toFixed(2)}`;
+  const exA = (model) => { const r = priceRange(model); return r.min === r.max ? `${L(r.min)} L ex-showroom` : `${L(r.min)} – ${(r.max / 1e5).toFixed(2)} L ex-showroom`; };
+  const ranges = (model) => findModel(model).variants.map(v => v.name.includes("km") ? `${v.name} · ${v.engine}` : `${v.engine} · ${v.range} km IDC`).join(" / ");
+  const rupee = (n) => `₹${n.toLocaleString("en-IN")}`;
+  const onRoad = (model, variant) => {
+    const v = findVariant(model, variant), p = onRoadPrice(model, variant), sub = (v.listPrice || v.exShowroom) - v.exShowroom;
+    return `Bengaluru on-road ${rupee(p.total)} (${rupee(v.exShowroom)} ex-showroom${sub > 0 ? ` after ${rupee(sub)} ${OEM.subsidy.name}` : `; no ${OEM.subsidy.name} — above the cap`})`;
+  };
+  const pack = (model) => {
+    const ps = findModel(model).variants.map(v => softwarePackPrice(model, v.name)).filter(x => x != null);
+    if (!ps.length || Math.max(...ps) === 0) return `${ATHER_PACK.name} included in the price`;
+    const lo = Math.min(...ps), hi = Math.max(...ps);
+    const approx = findModel(model).variants.some(v => ATHER_PACK.approxVariants.includes(`${model} ${v.name}`));
+    return `${ATHER_PACK.name} ${lo === hi ? rupee(lo) : `${rupee(lo)} – ${hi.toLocaleString("en-IN")}`} by variant${approx ? " (approx.)" : ""}`;
+  };
+  const e70 = planById("eight70");
+  const eight70 = `${e70.name} ${rupee(e70.price)} — ${e70.desc}`;
+  return [
+    {
+      model: "Rizta", segment: "Family e-scooter", price: exA("Rizta"),
+      specs: [ranges("Rizta"), "S: portable charger · Z: Ather Duo charger + 7-inch touchscreen", "34 L under-seat; 56 L with the 22 L frunk",
+        "Long family seat and a flat floorboard", onRoad("Rizta", "Z 3.7 kWh"), pack("Rizta"), eight70],
+      pitch: "The family scooter. Sit the family on it — seat, storage and the flat floor sell it; the 3.7 kWh sells the once-a-week charge.",
+      rivals: [
+        { name: "TVS iQube",
+          headline: "iQube sells on the TVS badge. Rizta sells on how well it fits a family.",
+          wins: ["Longer, plusher seat and a flat floorboard", "Ather Grid fast charging plus a home charger in the box", `${ATHER_PACK.name}: crash, theft and tow alerts, Maps on the dash, OTA updates`],
+          edge: "TVS has a dealer in every town and a familiar name. Ask where they'll get it serviced before you argue the scooter." },
+        { name: "Bajaj Chetak",
+          headline: "Chetak sells on its metal body and the Bajaj name. Rizta sells on space and software.",
+          wins: ["34 L under the seat, 56 L with the frunk", "Navigation and connected features on the Rizta Z's touchscreen", "Ather Grid fast chargers across Bengaluru"],
+          edge: "The metal body and Bajaj's reach are real draws. Acknowledge them, then put the family on the Rizta seat." },
+        { name: "Ola S1 Pro",
+          headline: "Ola wins the spec sheet and the sticker. Win on build, service and the Ather Space.",
+          wins: ["Consistent build quality and a calmer ownership record", "Booked service slots at the Ather Space", "A fast-charging network you can use today"],
+          edge: "Ola's headline range, speed and price are genuinely stronger on paper. Don't argue the number — move to ownership." },
+        { name: "River Indie",
+          headline: "The River Indie is the utility pick. Rizta is the comfortable family scooter with the bigger network.",
+          wins: ["Plusher family seat and easier to live with in city traffic", "Ather Grid fast charging and more service points", `Connected safety features with ${ATHER_PACK.name}`],
+          edge: "The River Indie's storage and 14-inch wheels are real strengths. If they carry loads every day, show them the frunk." },
+      ],
+      articles: [
+        { title: "Rizta variant ladder — S or Z, 2.9 or 3.7 kWh", mins: 6 },
+        { title: `Pitching ${ATHER_PACK.name} at booking`, mins: 4 },
+      ],
+    },
+    {
+      model: "Konarc", isNew: true, segment: "Everyday e-scooter · new EL platform", price: exA("Konarc"),
+      specs: [ranges("Konarc"), "Launched 29 Aug 2026 — deliveries since September", "Portable charger included",
+        "Quartz White and Majestic Grey on every variant; Celestial Gold and Lumen Copper on 125 / 161 km", onRoad("Konarc", "S 100 km"), pack("Konarc")],
+      pitch: "Ather's most affordable scooter. Lead with the S 100 km under ₹1 L ex-showroom and the Ather software — then let the range ladder do the upsell.",
+      rivals: [
+        { name: "Ola S1 X",
+          headline: "S1 X wins on price per km on paper. Konarc wins on the Ather ownership experience.",
+          wins: ["Ather Space service and the Ather Grid network", "Ather's software with OTA updates", "Three ranges, so they buy the battery they need"],
+          edge: "Ola's entry price and claimed range can undercut the Konarc. Don't fight the sticker — compare a year of ownership." },
+        { name: "TVS iQube",
+          headline: "iQube is the familiar choice. Konarc is the new one with Ather software.",
+          wins: ["Ather's connected features and app", "Fast charging on the Ather Grid", "Fresh design and colours on a new platform"],
+          edge: "TVS has a longer record in this price band and a bigger dealer footprint. Be honest that the Konarc is new." },
+        { name: "Hero Vida VX2",
+          headline: "Vida VX2 sells with a battery subscription. Konarc sells outright, battery included.",
+          wins: ["No monthly battery rent to explain", "Ather Grid fast charging", "Ather Space service"],
+          edge: "Vida's subscription lowers the upfront price a lot. If budget is the blocker, show the Konarc EMI next to the monthly rent." },
+      ],
+      articles: [{ title: "Konarc launch kit — who it is for", mins: 5 }],
+    },
+    {
+      model: "450X", segment: "Performance e-scooter", price: exA("450X"),
+      specs: [ranges("450X"), "7-inch touchscreen with Google Maps", "Warp mode · Magic Twist regen", "Ather Dot home charger included",
+        "Matte Stealth Blue and Hyper Sand on offer", onRoad("450X", "3.7 kWh"), pack("450X"), eight70],
+      pitch: "The 450X sells on the ride. Get them on it in Warp, then talk range and the 3.7 kWh.",
+      rivals: [
+        { name: "Ola S1 Pro",
+          headline: "Ola wins the spec sheet. The 450X wins the ride and the ownership.",
+          wins: ["Sharper handling and braking", "Ather Grid fast charging and Ather Space service", "Build quality and software that keeps improving"],
+          edge: "Ola's claimed range and price are stronger. If range is the only question, show the 3.7 kWh and the Grid map." },
+        { name: "TVS iQube ST",
+          headline: "iQube ST is the comfortable all-rounder. The 450X is the one that's fun to ride.",
+          wins: ["Quicker off the line, with Warp mode", "Touchscreen with Maps on the dash", "Ather Grid fast charging"],
+          edge: "The iQube ST is roomier and the TVS badge is trusted. Don't fight on storage — fight on the ride." },
+      ],
+      articles: [{ title: "450X or 450S — the battery and screen question", mins: 5 }],
+    },
+    {
+      model: "450S", segment: "Performance e-scooter · entry 450", price: exA("450S"),
+      specs: [ranges("450S"), "Deep-view display (no touchscreen)", "Same 450 chassis and handling", onRoad("450S", "2.9 kWh"), pack("450S")],
+      pitch: "The 450 ride for less. If the touchscreen isn't the deal-breaker, this is the value pick.",
+      rivals: [
+        { name: "Ola S1 Air",
+          headline: "S1 Air is cheaper on paper. The 450S is the better-built scooter to ride.",
+          wins: ["The 450's handling and braking", "Ather Space service and Ather Grid", "Consistent build quality"],
+          edge: "The S1 Air's price and range are hard to beat on paper. Compare the ride, not the brochure." },
+        { name: "Hero Vida V2 Plus",
+          headline: "Vida has removable batteries. The 450S has the ride and the network.",
+          wins: ["Sportier ride", "Ather Grid fast charging", "Connected features"],
+          edge: "Removable batteries suit flat-dwellers without parking power. Ask where they'll charge before you pitch." },
+      ],
+      articles: [],
+    },
+    {
+      model: "450 Apex", segment: "Flagship performance e-scooter", price: exA("450 Apex"),
+      specs: [ranges("450 Apex"), "Warp+ mode · Magic Twist", "Indium Blue with transparent side panels", pack("450 Apex"), onRoad("450 Apex", "3.7 kWh")],
+      pitch: `The flagship. Sell it to enthusiasts on the ride — ${ATHER_PACK.name} is already in the price.`,
+      rivals: [
+        { name: "Ola S1 Pro+",
+          headline: "S1 Pro+ claims more speed and range. The Apex is the better scooter to ride every day.",
+          wins: ["Handling and braking the 450 platform is known for", `${ATHER_PACK.name} included`, "Ather Grid and Ather Space service"],
+          edge: "Ola's peak numbers are higher and it costs less. The Apex customer buys the ride — book a long test ride." },
+        { name: "TVS X",
+          headline: "TVS X is the design statement. The Apex is the proven performer.",
+          wins: ["Lighter, more agile in traffic", "Larger fast-charging network", "Software and OTA updates"],
+          edge: "The TVS X looks more radical and has a bigger screen. Let the ride decide." },
+      ],
+      articles: [],
+    },
+  ];
+}
 
 function ProductReference({ showToast }) {
   const [q, setQ] = useState("");
@@ -1424,7 +1642,7 @@ function ProductReference({ showToast }) {
             }}>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontFamily: F, fontSize: 14.5, fontWeight: 800, color: C.ink }}>
-                  {m.model}
+                  {m.model}{m.isNew && <>{" "}<NewTag /></>}
                 </span>
                 <span style={{ display: "block", fontFamily: F, fontSize: 11.5, color: C.sub, marginTop: 2 }}>
                   {m.segment} · {m.price}
@@ -1557,7 +1775,8 @@ const LEARN_LIBRARY = [
   { id: "ev-basics", cat: "video", mins: 16, topic: "Product",
     title: O("Selling an EV to a petrol two-wheeler rider", "Selling an EV to a petrol buyer"), by: "Autoprism Sales Lab",
     blurb: O("The four objections that come up every time on the Indie — range, charging, resale, service.",
-      "The four objections that come up every time on the Creta Electric and Ioniq 5 — range, charging, resale, service.") },
+      "The four objections that come up every time on the Creta Electric and Ioniq 5 — range, charging, resale, service.",
+      "The four objections that come up every time on the Rizta and Konarc — range, home charging, resale, service.") },
 
   // ---- Podcasts ----
   { id: "qualify-call", cat: "podcast", mins: 22, topic: "Sales",
@@ -1577,7 +1796,8 @@ const LEARN_LIBRARY = [
   { id: "battlecards", cat: "article", mins: 9, topic: "Product",
     title: "Comparison battlecards", by: "Autoprism",
     blurb: O("Indie vs Ather Rizta, Indie vs TVS iQube, Indie vs Ola S1 Pro — including where each rival honestly beats us.",
-      "Creta vs Seltos, Venue vs Nexon, Alcazar vs XUV700 — including where each rival honestly beats us."), tag: "Updated" },
+      "Creta vs Seltos, Venue vs Nexon, Alcazar vs XUV700 — including where each rival honestly beats us.",
+      "Rizta vs TVS iQube, Rizta vs Bajaj Chetak, 450X vs Ola S1 Pro, Konarc vs Ola S1 X — including where each rival honestly beats us."), tag: "Updated" },
   { id: "whatsapp", cat: "article", mins: 6, topic: "Communication",
     title: "WhatsApp that gets replied to", by: "Autoprism",
     blurb: "Openers, follow-ups, and the three habits that get you blocked." },
@@ -1853,14 +2073,14 @@ function TransferScreen({ showToast, onTransferred, transfers }) {
   const currentOwner = (l) => owned[l.id] || l.ownerId;
   const pool = LEADS.filter(l => from.has(currentOwner(l)))
     .filter(l => stage === "all" || l.stage === stage)
-    .filter(l => model === "all" || (IS_HYUNDAI ? splitModel(l.model).model === model : l.model.startsWith(model)))
+    .filter(l => model === "all" || (IS_MULTI_MODEL ? splitModel(l.model).model === model : l.model.startsWith(model)))
     .filter(l => l.days >= minDays);
   const selected = picked.size ? pool.filter(l => picked.has(l.id)) : pool;
   const targets = ses.filter(s2 => to.has(s2.id) && !from.has(s2.id));
   const stages = ["all", ...STAGES];
   // River sells one model (Indie), so the useful slice is the charger variant: "Indie 750W" /
   // "Indie 480W". Hyundai slices by model ("Creta", "Grand i10 Nios").
-  const models = ["all", ...Array.from(new Set(LEADS.map(l => IS_HYUNDAI ? splitModel(l.model).model : l.model.split(" ").slice(0, 2).join(" "))))];
+  const models = ["all", ...Array.from(new Set(LEADS.map(l => IS_MULTI_MODEL ? splitModel(l.model).model : l.model.split(" ").slice(0, 2).join(" "))))];
 
   // Preview of who gets what, before anything moves.
   const plan = (() => {
@@ -2713,7 +2933,8 @@ function hyundaiStock(locIds) {
 }
 const riverStock = (locIds) => [{ model: "Indie", variants: STOCK_VARIANTS.map(v => ({ name: v.key,
   colours: Object.fromEntries(STOCK_COLOURS.map(c => [c, locIds.reduce((n, id) => n + unitsOf(id, v.key, c), 0)])) })) }];
-const stockOfStores = (locIds) => (IS_HYUNDAI ? hyundaiStock(locIds) : riverStock(locIds));
+// Ather stocks model × variant × colour like Hyundai (the multi-model path).
+const stockOfStores = (locIds) => (IS_MULTI_MODEL ? hyundaiStock(locIds) : riverStock(locIds));
 const STOCK_BY_BRANCH = Object.fromEntries(Object.entries(PUNE_STORES).map(([branch, locId]) => [branch, stockOfStores([locId])]));
 const STOCK_BRANCHES = Object.keys(STOCK_BY_BRANCH);
 // Both stores combined (used by the "All" view).
@@ -2737,6 +2958,17 @@ const PREOWNED = O([
   { kind: "used", model: "Hyundai Creta SX", reg: "TS09 EZ 2210", year: 2021, km: 38000, ask: 1140000, days: 62, branch: BR_A },
   { kind: "used", model: "Maruti Suzuki Baleno", reg: "TS07 GK 5561", year: 2020, km: 44000, ask: 610000, days: 18, branch: BR_B },
   { kind: "used", model: "Honda City", reg: "TS08 FM 8823", year: 2019, km: 52000, ask: 790000, days: 55, branch: BR_A },
+], [
+  // Ather: Bengaluru registrations — KA03 (Indiranagar RTO), KA01 (Koramangala RTO), KA51 / KA05 (south).
+  // Demo scooters at catalogue-sensible asks; used = petrol scooters taken in exchange, plus an old 450X.
+  { kind: "demo", model: "Rizta Z 3.7 kWh", reg: "KA03 AE 4421", year: 2025, km: 2400, ask: 139000, days: 41, branch: BR_A },
+  { kind: "demo", model: "Rizta S 2.9 kWh", reg: "KA01 AE 0918", year: 2026, km: 900, ask: 112000, days: 22, branch: BR_B },
+  { kind: "demo", model: "450X 3.7 kWh", reg: "KA03 AE 7730", year: 2026, km: 600, ask: 149000, days: 9, branch: BR_A },
+  { kind: "demo", model: "Konarc S 125 km", reg: "KA03 AE 5106", year: 2026, km: 300, ask: 116000, days: 12, branch: BR_A },
+  { kind: "demo", model: "450 Apex 3.7 kWh", reg: "KA01 AE 2287", year: 2026, km: 1300, ask: 172000, days: 30, branch: BR_B },
+  { kind: "used", model: "Honda Activa 6G", reg: "KA03 HK 2210", year: 2021, km: 21000, ask: 48000, days: 62, branch: BR_A },
+  { kind: "used", model: "TVS Jupiter 125", reg: "KA01 JM 5561", year: 2022, km: 16500, ask: 52000, days: 18, branch: BR_B },
+  { kind: "used", model: "Ather 450X Gen 3", reg: "KA51 HP 8823", year: 2022, km: 18000, ask: 68000, days: 55, branch: BR_A },
 ]);
 const HELD = O([
   { model: "Indie", variant: "750W", colour: "Monsoon Blue", by: "Rahul Kumar", customer: "Lakshmi Narayan", since: "2d" },
@@ -2746,6 +2978,10 @@ const HELD = O([
   { model: "Creta", variant: "SX MT Petrol", colour: "Atlas White", by: "Rahul Kumar", customer: "Lakshmi Narayan", since: "2d" },
   { model: "Alcazar", variant: "Signature", colour: "Robust Emerald", by: "Divya Pillai", customer: "Farhan Khan", since: "5d" },
   { model: "Creta", variant: "SX Premium MT Petrol", colour: "Abyss Black", by: "Arjun Nair", customer: "George Thomas", since: "1d" },
+], [
+  { model: "Rizta", variant: "Z 3.7 kWh", colour: "Pangong Blue", by: "Rahul Kumar", customer: "Lakshmi Narayan", since: "2d" },
+  { model: "Konarc", variant: "S 125 km", colour: "Celestial Gold with Blue", by: "Divya Pillai", customer: "Farhan Khan", since: "5d" },
+  { model: "450X", variant: "3.7 kWh", colour: "Stealth Blue", by: "Arjun Nair", customer: "George Thomas", since: "1d" },
 ]);
 function InventoryAddCarScreen({ kind, onSave, onCancel }) {
   // Demo units are always the dealership's own current lineup, so Model/Variant are
@@ -2759,7 +2995,7 @@ function InventoryAddCarScreen({ kind, onSave, onCancel }) {
   const canSave = (isDemo ? f.variant : (f.make.trim() && f.freeModel.trim()))
     && f.reg.trim() && f.km !== "" && f.chassis.trim() && f.engineMotor.trim() && f.ask !== "";
   // Hyundai: every catalogue variant of the model; River: the stocked charger variants.
-  const variants = IS_HYUNDAI ? (findModel(f.model)?.variants || []).map(v => v.name)
+  const variants = IS_MULTI_MODEL ? (findModel(f.model)?.variants || []).map(v => v.name)
     : (STOCK.find(m => m.model === f.model)?.variants || []).map(v => v.name);
 
   return (
@@ -2792,7 +3028,7 @@ function InventoryAddCarScreen({ kind, onSave, onCancel }) {
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <div style={{ flex: 1 }}><AdminField label="Registration no.">
-            <AdminInput value={f.reg} onChange={e => setF({ ...f, reg: e.target.value })} placeholder={O("MH12 AB 1234", "TG09 AB 1234")} /></AdminField></div>
+            <AdminInput value={f.reg} onChange={e => setF({ ...f, reg: e.target.value })} placeholder={O("MH12 AB 1234", "TG09 AB 1234", "KA03 AB 1234")} /></AdminField></div>
           <div style={{ flex: 1 }}><AdminField label="Year">
             <AdminInput inputMode="numeric" value={f.year} onChange={e => setF({ ...f, year: num(e.target.value) })} /></AdminField></div>
         </div>
@@ -2814,7 +3050,7 @@ function InventoryAddCarScreen({ kind, onSave, onCancel }) {
           </div>
         </AdminField>
         <AdminField label="Chassis no. (VIN)">
-          <AdminInput value={f.chassis} onChange={e => setF({ ...f, chassis: e.target.value.toUpperCase() })} placeholder={O("17-character VIN, e.g. MD9RIV…", "17-character VIN, e.g. MALC381…")} />
+          <AdminInput value={f.chassis} onChange={e => setF({ ...f, chassis: e.target.value.toUpperCase() })} placeholder={O("17-character VIN, e.g. MD9RIV…", "17-character VIN, e.g. MALC381…", "17-character VIN, as on the RC")} />
         </AdminField>
         <AdminField label={f.fuel === "EV" ? "Motor no." : "Engine no."}>
           <AdminInput value={f.engineMotor} onChange={e => setF({ ...f, engineMotor: e.target.value.toUpperCase() })} />
@@ -2905,7 +3141,7 @@ function InventoryScreen({ sub }) {
             <button onClick={() => toggle(m.model)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%",
               padding: "12px 13px", background: "none", border: "none", cursor: "pointer", textAlign: "left" }}>
               {mo ? <ChevronDown size={13} color={C.faint} /> : <ChevronRight size={13} color={C.faint} />}
-              <span style={{ flex: 1, fontFamily: F, fontSize: 13.5, fontWeight: 700, color: C.ink }}>{m.model}</span>
+              <span style={{ flex: 1, ...NEW_ROW, fontFamily: F, fontSize: 13.5, fontWeight: 700, color: C.ink }}>{m.model}{isNewModel(m.model) && <NewTag />}</span>
               <span style={{ fontFamily: F, fontSize: 12.5, fontWeight: 700, color: C.ink }}>{n}</span>
               <span style={{ fontFamily: F, fontSize: 10.5, color: C.faint }}>in stock</span>
             </button>
@@ -3036,7 +3272,8 @@ LEADS.forEach(l => {
       else ADMIN_CRE_CALL_LOG.push({ ...row, telecaller: l.cre, source: l.source });
     });
     if (l.testRideAt) {
-      const ride = l.calls.find(c => O(/test ride done|took a 5 km ride|compared ride/i, /test drive done|km test drive|compared the drive/i).test(c.comment));
+      const ride = l.calls.find(c => O(/test ride done|took a 5 km ride|compared ride/i, /test drive done|km test drive|compared the drive/i,
+        /test ride done|km test ride|compared the ride/i).test(c.comment));
       ADMIN_TEST_DRIVES.push({ dateLabel: adminDaysAgoLabel(Math.max(0, poolDaysAgo(l.testRideAt))), time: poolTime(l.testRideAt),
         customer: l.name, phone: l.phone, ...splitModel(l.model), se: l.owner, branch: l.storeName,
         status: "Completed", feedback: ride ? ride.comment : "Liked it, comparing options",
@@ -3111,9 +3348,10 @@ const ADMIN_WALLET_BILLING = LEADS.map(l => {
 });
 
 const ADMIN_BRANCHES = ["All branches", BR_A, BR_B];
-const ADMIN_MODELS = MODEL_NAMES;   // River ["Indie"] · Hyundai the 15 catalogue models
+const ADMIN_MODELS = MODEL_NAMES;   // River ["Indie"] · Hyundai the 15 catalogue models · Ather the 5
 const ADMIN_SOURCES = O(["BikeDekho", "Justdial", "OLX", "Referral", "Walk-in", "Website"],
-  ["CarDekho", "CarWale", "Hyundai Click to Buy", "Justdial", "OLX", "Referral", "Walk-in", "Website"]);
+  ["CarDekho", "CarWale", "Hyundai Click to Buy", "Justdial", "OLX", "Referral", "Walk-in", "Website"],
+  ["Ather website", "Ather app", "BikeDekho", "BikeWale", "Google Ad", "Instagram Ad", "Justdial", "Referral", "Walk-in", "Corporate/Fleet"]);
 const ADMIN_SHOWROOMS = ADMIN_BRANCHES.filter(b => b !== "All branches");
 
 const ADMIN_LOCATIONS_SEED = O([
@@ -3131,6 +3369,14 @@ const ADMIN_LOCATIONS_SEED = O([
   { id: 2, name: `${DEALER} — ${BR_B}`, address: "8-2-293, Road No. 12, Banjara Hills, Hyderabad, Telangana 500034",
     mapsLink: "https://maps.google.com/?q=Banjara+Hills+Hyderabad", c1: "+91 40 4012 9876", c2: "",
     w1: "+91 90080 22222", w2: "+91 90080 22223", email: "banjarahills@autoprismhyundai.in" },
+], [
+  // Autoprism Electric is a fictional Ather retail partner; addresses are illustrative.
+  { id: 1, name: `${DEALER} — ${BR_A}`, address: "No. 512, 100 Feet Road, HAL 2nd Stage, Indiranagar, Bengaluru, Karnataka 560038",
+    mapsLink: "https://maps.google.com/?q=Indiranagar+Bengaluru", c1: "+91 80 4012 3456", c2: "+91 80 4012 3457",
+    w1: "+91 90080 11111", w2: "", email: "indiranagar@autoprismelectric.in" },
+  { id: 2, name: `${DEALER} — ${BR_B}`, address: "No. 88, 80 Feet Road, 4th Block, Koramangala, Bengaluru, Karnataka 560034",
+    mapsLink: "https://maps.google.com/?q=Koramangala+Bengaluru", c1: "+91 80 4012 9876", c2: "",
+    w1: "+91 90080 22222", w2: "+91 90080 22223", email: "koramangala@autoprismelectric.in" },
 ]);
 
 // Hyundai Telangana price sheet, built from the catalogue (src/oem) with OEM.priceSheet: `rto` =
@@ -3145,7 +3391,20 @@ function hyundaiPriceSheet(pick, updated) {
 // subsidy; `insurance` includes RSA, `rto` includes road tax, and `handling` carries the
 // River Care extended-warranty plan (Plus Two = 5 yr, Plus Five = 8 yr). The 480W
 // "+ Plus" rows arrive via the price-list upload mock below.
-const ADMIN_VEHICLES_SEED = !IS_HYUNDAI ? [
+// Ather Bengaluru price sheet, built from the catalogue: ex-showroom is AFTER the PM E-DRIVE
+// subsidy (the 450 Apex is above the scheme's cap), `rto` = registration + HSRP (Karnataka charges no
+// road tax on EVs), `insurance` = first-year cover, `handling` = 0. The note carries the subsidy and
+// the AtherStack Pro price for that variant (sold on top; included on the Apex).
+function atherPriceSheet(updated) {
+  const rupee = (n) => `₹${n.toLocaleString("en-IN")}`;
+  return OEM.models.map(m => ({ model: m.name, variants: m.variants.map(v => {
+    const p = onRoadPrice(m.name, v.name), sub = (v.listPrice || v.exShowroom) - v.exShowroom, pk = softwarePackPrice(m.name, v.name);
+    const note = [sub > 0 ? `−${rupee(sub)} ${OEM.subsidy.name}` : `no ${OEM.subsidy.name}`,
+      pk === 0 ? "Pro included" : pk ? `Pro +${rupee(pk)}` : null].filter(Boolean).join(" · ");
+    return { name: v.name, exShowroom: p.exShowroom, rto: p.roadTax + p.registration, insurance: p.insurance, handling: 0, updated, note };
+  }) }));
+}
+const ADMIN_VEHICLES_SEED = IS_ATHER ? atherPriceSheet("1 Dec 2026") : !IS_HYUNDAI ? [
   { model: "Indie", variants: [
     { name: "750W", exShowroom: 154799, rto: 1060, insurance: 10889, handling: 0, updated: "2 Sep 2026" },
     { name: "750W + Plus Two", exShowroom: 154799, rto: 1060, insurance: 10889, handling: 5899, updated: "2 Sep 2026" },
@@ -3162,7 +3421,16 @@ const ADMIN_VEHICLES_SEED = !IS_HYUNDAI ? [
 }, "4 Nov 2026");
 
 
-const ADMIN_ACCESSORIES_SEED = !IS_HYUNDAI ? [
+// Ather: accessories and smart helmets from the OEM config, grouped by the model they're sold with
+// (prices marked approx in src/oem/ather.js are estimates).
+const ADMIN_ACCESSORIES_SEED = IS_ATHER ? (() => {
+  const acc = (key) => { const a = OEM.accessories.find(x => x.key === key); return { name: a.label, price: a.amount, updated: "1 Dec 2026" }; };
+  return [
+    { model: "Rizta", items: ["frunk", "boot_organiser", "floorboard_storage", "back_rest", "side_step", "seat_cover", "scooter_cover", "halo", "halo_bit"].map(acc) },
+    { model: "450X", items: ["body_guard", "back_rest", "mobile_holder", "seat_cover", "scooter_cover", "dot_charger", "halo", "halo_bit"].map(acc) },
+    { model: "Konarc", items: ["side_step", "body_guard", "scooter_cover", "helmet_open", "halo_bit", "portable_charger"].map(acc) },
+  ];
+})() : !IS_HYUNDAI ? [
   { model: "Indie", items: [
     { name: "Side Step", price: 1449, updated: "2 Sep 2026" },
     { name: "Tubular Grab Rail", price: 1199, updated: "2 Sep 2026" },
@@ -3972,12 +4240,12 @@ function AdminVariantForm({ model, variant, onSave, onCancel }) {
         color: C.primary }}><ChevronLeft size={14} />Back</button>
       <AdminScreenHeader title={isNew ? `Add variant · ${model}` : `${model} ${f.name}`} />
       <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14 }}>
-        <AdminField label="Variant name"><AdminInput value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder={O("e.g. 750W + Plus Two", "e.g. SX Premium MT Petrol")} /></AdminField>
+        <AdminField label="Variant name"><AdminInput value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder={O("e.g. 750W + Plus Two", "e.g. SX Premium MT Petrol", "e.g. Z 3.7 kWh")} /></AdminField>
         <AdminField label="Ex-showroom price"><AdminInput inputMode="numeric" value={f.exShowroom}
           onChange={e => setF({ ...f, exShowroom: num(e.target.value) })} placeholder="₹" /></AdminField>
-        <AdminField label={O("RTO + road tax", "Road tax + registration")}><AdminInput inputMode="numeric" value={f.rto} onChange={e => setF({ ...f, rto: num(e.target.value) })} placeholder="₹" /></AdminField>
-        <AdminField label={O("Insurance + RSA", "Insurance (1st year)")}><AdminInput inputMode="numeric" value={f.insurance} onChange={e => setF({ ...f, insurance: num(e.target.value) })} placeholder="₹" /></AdminField>
-        <AdminField label={O("River Care plan / handling", "TCS / handling")}><AdminInput inputMode="numeric" value={f.handling} onChange={e => setF({ ...f, handling: num(e.target.value) })} placeholder="₹" /></AdminField>
+        <AdminField label={O("RTO + road tax", "Road tax + registration", "Registration + HSRP (no EV road tax)")}><AdminInput inputMode="numeric" value={f.rto} onChange={e => setF({ ...f, rto: num(e.target.value) })} placeholder="₹" /></AdminField>
+        <AdminField label={O("Insurance + RSA", "Insurance (1st year)", "Insurance (1st year)")}><AdminInput inputMode="numeric" value={f.insurance} onChange={e => setF({ ...f, insurance: num(e.target.value) })} placeholder="₹" /></AdminField>
+        <AdminField label={O("River Care plan / handling", "TCS / handling", `${ATHER_PACK?.name} / handling`)}><AdminInput inputMode="numeric" value={f.handling} onChange={e => setF({ ...f, handling: num(e.target.value) })} placeholder="₹" /></AdminField>
         <div style={{ background: C.bg, borderRadius: 9, padding: "10px 11px", marginBottom: 14, display: "flex", justifyContent: "space-between" }}>
           <span style={{ fontFamily: F, fontSize: 12, fontWeight: 700, color: C.sub }}>On-road total</span>
           <span style={{ fontFamily: F, fontSize: 13.5, fontWeight: 900, color: C.ink }}>
@@ -3993,7 +4261,19 @@ function AdminVariantForm({ model, variant, onSave, onCancel }) {
 // Shared by Vehicles pricing and Accessories — pick a mock extraction payload by kind.
 // Real OCR happens server-side; what ships here is the review contract: extracted rows
 // are editable and nothing saves until confirmed.
-const ADMIN_EXTRACT_MOCKS = !IS_HYUNDAI ? {
+const ADMIN_EXTRACT_MOCKS = IS_ATHER ? {
+  // A dealer price list that bundles AtherStack Pro into the Konarc price, as an upload would read it.
+  pricing: ["S 125 km", "S 161 km"].map(name => {
+    const p = onRoadPrice("Konarc", name);
+    return { model: "Konarc", name: `${name} + ${ATHER_PACK.name}`, exShowroom: p.exShowroom, rto: p.roadTax + p.registration,
+      insurance: p.insurance, handling: softwarePackPrice("Konarc", name) || 0 };
+  }),
+  accessories: [
+    { model: "Konarc", name: "Pillion back rest", price: 1999 },
+    { model: "Konarc", name: "Seat cover", price: 899 },
+    { model: "Konarc", name: "Phone holder", price: 1299 },
+  ],
+} : !IS_HYUNDAI ? {
   pricing: [
     { model: "Indie", name: "480W + Plus Two", exShowroom: 150799, rto: 1060, insurance: 10889, handling: 5899 },
     { model: "Indie", name: "480W + Plus Five", exShowroom: 150799, rto: 1060, insurance: 10889, handling: 9912 },
@@ -4085,7 +4365,8 @@ function AdminExtractReview({ sourceName, rows, onDiscard, onConfirm }) {
             ))}
           </div>
           <div style={{ fontFamily: F, fontSize: 10, color: C.faint, marginTop: 4 }}>
-            {O("Model · Variant · Ex-showroom · RTO · Insurance + RSA · River Care", "Model · Variant · Ex-showroom · Road tax · Insurance · TCS")} — on-road {inr(adminOnRoad(r))}
+            {O("Model · Variant · Ex-showroom · RTO · Insurance + RSA · River Care", "Model · Variant · Ex-showroom · Road tax · Insurance · TCS",
+              `Model · Variant · Ex-showroom (after ${OEM.subsidy?.name}) · Registration · Insurance · ${ATHER_PACK?.name}`)} — on-road {inr(adminOnRoad(r))}
           </div>
         </div>
       ))}
@@ -4109,7 +4390,7 @@ function AdminAccessoryForm({ model, item, onSave, onCancel }) {
         color: C.primary }}><ChevronLeft size={14} />Back</button>
       <AdminScreenHeader title={isNew ? `Add accessory · ${model}` : `${model} — ${f.name}`} />
       <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14 }}>
-        <AdminField label="Accessory name"><AdminInput value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder={O("e.g. Side Step", "e.g. Roof Rails")} /></AdminField>
+        <AdminField label="Accessory name"><AdminInput value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder={O("e.g. Side Step", "e.g. Roof Rails", "e.g. Halo Bit")} /></AdminField>
         <AdminField label="Price"><AdminInput inputMode="numeric" value={f.price} onChange={e => setF({ ...f, price: num(e.target.value) })} placeholder="₹" /></AdminField>
         <AdminPrimaryButton full disabled={!canSave} onClick={() => onSave(f)}>{isNew ? "Add accessory" : "Save changes"}</AdminPrimaryButton>
       </div>
@@ -4285,6 +4566,12 @@ function AdminVehiclesScreen({ showToast }) {
           <div style={{ fontFamily: F, fontSize: 11.5, color: C.sub, marginTop: -6, marginBottom: 13 }}>
             {data.length} models · {grand} variants with pricing on file.
           </div>
+          {IS_ATHER && (
+            <div style={{ fontFamily: F, fontSize: 11, color: C.faint, marginTop: -6, marginBottom: 12, lineHeight: 1.45 }}>
+              Bengaluru prices. Ex-showroom is after the {OEM.subsidy.name} subsidy (up to ₹{OEM.subsidy.amount.toLocaleString("en-IN")};
+              the 450 Apex is above the price cap). On-road adds registration and first-year insurance.
+            </div>
+          )}
           <AdminExtractUpload kind="pricing" onExtracted={(rows, name) => setExtracted({ name, rows })} />
           {extracted && <AdminExtractReview sourceName={extracted.name} rows={extracted.rows}
             onDiscard={() => setExtracted(null)} onConfirm={confirmExtracted} />}
@@ -4296,7 +4583,7 @@ function AdminVehiclesScreen({ showToast }) {
                 <button onClick={() => toggle(m.model)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%",
                   padding: "12px 13px", background: "none", border: "none", cursor: "pointer", textAlign: "left" }}>
                   {isOpen ? <ChevronDown size={13} color={C.faint} /> : <ChevronRight size={13} color={C.faint} />}
-                  <span style={{ flex: 1, fontFamily: F, fontSize: 13.5, fontWeight: 700, color: C.ink }}>{m.model}</span>
+                  <span style={{ flex: 1, ...NEW_ROW, fontFamily: F, fontSize: 13.5, fontWeight: 700, color: C.ink }}>{m.model}{isNewModel(m.model) && <NewTag />}</span>
                   <span style={{ fontFamily: F, fontSize: 11.5, color: C.faint }}>{m.variants.length} variants</span>
                 </button>
                 {isOpen && (
@@ -4311,10 +4598,10 @@ function AdminVehiclesScreen({ showToast }) {
                       <div key={v.name} style={{ display: "flex", alignItems: "center", padding: "9px 13px", borderTop: `1px solid ${C.border}` }}>
                         <span style={{ flex: 1.3, minWidth: 0 }}>
                           <span style={{ display: "block", fontFamily: F, fontSize: 12.5, fontWeight: 600, color: C.ink }}>{v.name}</span>
-                          <span style={{ display: "block", fontFamily: F, fontSize: 10.5, color: C.faint }}>Updated {v.updated}</span>
+                          <span style={{ display: "block", fontFamily: F, fontSize: 10.5, color: C.faint }}>Updated {v.updated}{v.note ? ` · ${v.note}` : ""}</span>
                         </span>
-                        <span style={{ flex: 1, textAlign: "right", fontFamily: F, fontSize: 12, color: C.sub }}>{inr(v.exShowroom)}</span>
-                        <span style={{ flex: 1, textAlign: "right", fontFamily: F, fontSize: 12.5, fontWeight: 800, color: C.ink }}>{inr(adminOnRoad(v))}</span>
+                        <span style={{ flex: 1, textAlign: "right", fontFamily: F, fontSize: 12, color: C.sub }}>{IS_ATHER ? rupeeExact(v.exShowroom) : inr(v.exShowroom)}</span>
+                        <span style={{ flex: 1, textAlign: "right", fontFamily: F, fontSize: 12.5, fontWeight: 800, color: C.ink }}>{IS_ATHER ? rupeeExact(adminOnRoad(v)) : inr(adminOnRoad(v))}</span>
                         <span style={{ width: 46, display: "flex", justifyContent: "flex-end", gap: 4 }}>
                           <button onClick={() => setEditing({ model: m.model, variant: v })} style={{ background: "none", border: "none", cursor: "pointer", padding: 3, display: "flex" }}>
                             <Pencil size={13} color={C.faint} /></button>
@@ -4644,34 +4931,41 @@ function adminMessageMeter(text, channel) {
 }
 const ADMIN_STATUS_TONE = { Approved: C.green, Pending: C.warm, Rejected: C.hot };
 
-// DLT sender header: EPICRV (Epic River) · AUTOHY (Autoprism Hyundai).
-const SMS_HDR = O("EPICRV", "AUTOHY");
+// DLT sender header: EPICRV (Epic River) · AUTOHY (Autoprism Hyundai) · AUTOEL (Autoprism Electric).
+const SMS_HDR = O("EPICRV", "AUTOHY", "AUTOEL");
+// Ather: customer messages name the dealer's Ather Space ("Autoprism Electric Ather Space").
+const ATHER_SPACE = `${DEALER} ${OEM.storeFormatName || ""}`.trim();
 const ADMIN_TEMPLATES_SEED = [
   { id: 1, name: "Welcome", channel: "SMS", type: "Transactional", status: "Approved",
     ref: "DLT 1707168312450001",
-    content: `Hi {#var#}, thank you for your interest in ${DEALER}. Our team will reach out shortly. - ${SMS_HDR}` },
+    content: `Hi {#var#}, thank you for your interest in ${O(DEALER, DEALER, ATHER_SPACE)}. Our team will reach out shortly. - ${SMS_HDR}` },
   { id: 2, name: `${TEST_TITLE} Scheduled`, channel: "SMS", type: "Transactional", status: "Approved",
     ref: "DLT 1707168312450002",
     content: `Hi {#var#}, your ${testNoun} for {#var#} is confirmed on {#var#} at {#var#}. - ${SMS_HDR}` },
   { id: 3, name: `${TEST_TITLE} Completed & Feedback`, channel: "WhatsApp", type: "Transactional", status: "Approved",
     ref: "td_feedback_v2",
-    content: `Hi {{1}}, thanks for test ${O("riding", "driving")} the {{2}} today! We'd love your feedback: {{3}}` },
+    content: O(`Hi {{1}}, thanks for test riding the {{2}} today! We'd love your feedback: {{3}}`,
+      `Hi {{1}}, thanks for test driving the {{2}} today! We'd love your feedback: {{3}}`,
+      `Hi {{1}}, thanks for test riding the {{2}} at ${ATHER_SPACE} today! We'd love your feedback: {{3}}`) },
   { id: 4, name: "Booking Confirmation", channel: "SMS", type: "Transactional", status: "Approved",
     ref: "DLT 1707168312450003",
     content: `Hi {#var#}, your booking for {#var#} is confirmed. Booking ID: {#var#}. - ${SMS_HDR}` },
   { id: 5, name: "Delivery Update", channel: "WhatsApp", type: "Transactional", status: "Pending",
     ref: "delivery_update",
-    content: "Hi {{1}}, your {{2}} is ready for delivery on {{3}}. See you at the showroom!" },
+    content: O("Hi {{1}}, your {{2}} is ready for delivery on {{3}}. See you at the showroom!", "Hi {{1}}, your {{2}} is ready for delivery on {{3}}. See you at the showroom!",
+      `Hi {{1}}, your {{2}} is ready for delivery on {{3}} at ${ATHER_SPACE}. Bring your licence — we'll set up the Ather app with you.`) },
   { id: 6, name: "Service Reminder", channel: "SMS", type: "Transactional", status: "Pending",
     ref: "DLT — pending",
     content: `Hi {#var#}, your {#var#} is due for service. Book a slot: {#var#} - ${SMS_HDR}` },
   { id: 7, name: "Festive Offer", channel: "SMS", type: "Marketing", status: "Approved",
     ref: "DLT 1707168312450004",
     content: O("Hi {#var#}, festive offers on the River Indie this week only - free helmet + River Care discount! Visit Epic River today. - EPICRV",
-      `Hi {#var#}, festive offers on Creta & Venue this week only - exchange bonus + free Shield of Trust! Visit ${DEALER} today. - ${SMS_HDR}`) },
+      `Hi {#var#}, festive offers on Creta & Venue this week only - exchange bonus + free Shield of Trust! Visit ${DEALER} today. - ${SMS_HDR}`,
+      `Hi {#var#}, festive offers on the Rizta & Konarc this week only - exchange bonus + free Halo Bit! Visit ${ATHER_SPACE} today. - ${SMS_HDR}`) },
   { id: 8, name: "New Model Launch", channel: "WhatsApp", type: "Marketing", status: "Rejected",
     ref: "new_launch_promo",
-    content: `Hi {{1}}, the new {{2}} has arrived! Book a ${testNoun} today.` },
+    content: O(`Hi {{1}}, the new {{2}} has arrived! Book a ${testNoun} today.`, `Hi {{1}}, the new {{2}} has arrived! Book a ${testNoun} today.`,
+      `Hi {{1}}, the new {{2}} has arrived at ${ATHER_SPACE}! Book a ${testNoun} today.`) },
 ];
 
 function AdminTemplateForm({ channel, template, onSave, onCancel }) {
@@ -5077,10 +5371,10 @@ function AdminSecurityScreen({ showToast }) {
     setRpq(""); setRpqResult(null);
   };
   const ADMIN_LEAD_UPLOAD_MOCK = [
-    { name: "Kiran Malhotra", phone: "+91 98450 11223", model: O("Indie 750W", "Creta SX MT Petrol"), source: "Website" },
-    { name: "Sanya Kapoor", phone: "+91 98450 33445", model: O("Indie 480W", "Venue HX6"), source: O("BikeDekho", "CarDekho") },
-    { name: "Vivek Rao", phone: "+91 98450 55667", model: O("Indie 750W + Plus Two", "Alcazar Prestige"), source: "Walk-in" },
-    { name: "Meghna Iyer", phone: "+91 98450 77889", model: O("Indie 750W + Plus Five", "Verna HX6"), source: "Referral" },
+    { name: "Kiran Malhotra", phone: "+91 98450 11223", model: O("Indie 750W", "Creta SX MT Petrol", "Rizta Z 3.7 kWh"), source: O("Website", "Website", "Ather website") },
+    { name: "Sanya Kapoor", phone: "+91 98450 33445", model: O("Indie 480W", "Venue HX6", "Konarc S 125 km"), source: O("BikeDekho", "CarDekho", "BikeWale") },
+    { name: "Vivek Rao", phone: "+91 98450 55667", model: O("Indie 750W + Plus Two", "Alcazar Prestige", "450X 3.7 kWh"), source: "Walk-in" },
+    { name: "Meghna Iyer", phone: "+91 98450 77889", model: O("Indie 750W + Plus Five", "Verna HX6", "Rizta S 2.9 kWh"), source: "Referral" },
   ];
   const pickLeadFile = (f) => {
     if (!f) return;
@@ -5423,17 +5717,32 @@ const ADMIN_TIERS_SEED = O([
 // River: one model, so the model layer is a single Indie line; per-variant pushes (e.g. the
 // Plus Five plan) live in the variant-specific rules seeded in the Commissions screen.
 // Hyundai: bigger bonuses on the cars that need a push (Alcazar, Creta Electric, Ioniq 5).
+// Ather: push the new Konarc and the slower-moving 450S / 450 Apex; Rizta and 450X sell themselves.
 const ADMIN_MODEL_BONUS_SEED = O({
   Indie: { flat: 100, pct: 0 },
 }, Object.fromEntries(MODEL_NAMES.map(m => [m, { flat: ({ Creta: 500, Verna: 500, "Creta N Line": 500,
-  Alcazar: 1500, "Creta Electric": 2500, "Ioniq 5": 5000 })[m] || 0, pct: 0 }])));
+  Alcazar: 1500, "Creta Electric": 2500, "Ioniq 5": 5000 })[m] || 0, pct: 0 }])),
+  Object.fromEntries(MODEL_NAMES.map(m => [m, { flat: ({ Konarc: 200, "450S": 150, "450 Apex": 300 })[m] || 0, pct: 0 }])));
 const ADMIN_VARIANT_RULES_SEED = O([
   { id: 1, model: "Indie", variant: "750W + Plus Five", flat: 250, pct: 0 },
 ], [
   { id: 1, model: "Creta", variant: "SX MT Petrol", flat: 1000, pct: 0 },
+], [
+  { id: 1, model: "Rizta", variant: "Z 3.7 kWh", flat: 250, pct: 0 },
 ]);
 const ADMIN_TARGET_BONUS_SEED = O({ flat: 1000, pct: 0 }, { flat: 5000, pct: 0 });
-const ADMIN_ADDONS_SEED = [
+/* Ather: the real Ather add-ons, each against the lead field that records it (see the add-on
+   enrichment near the top): AtherStack Pro is a % of the pack price (it varies ₹10,000–20,000 by
+   variant), Eight70 and the extended warranty are flat, Halo helmets and accessories are a %. */
+const ADMIN_ADDONS_SEED = IS_ATHER ? [
+  { key: "stack_pro", label: ATHER_PACK.name, flatValue: 0, pctValue: 3, flagField: "stackPro", billField: "stackProBill" },
+  { key: "eight70", label: planById("eight70").name, flatValue: 250, pctValue: 0, flagField: "eight70", billField: "eight70Bill" },
+  { key: "ewv", label: planById("ewv").name, flatValue: 200, pctValue: 0, flagField: "ewv", billField: "ewvBill" },
+  { key: "halo", label: "Halo / Halo Bit helmets", flatValue: 0, pctValue: 5, flagField: "halo", billField: "haloBill" },
+  { key: "accessories", label: "Accessories", flatValue: 0, pctValue: 10, flagField: "accessoriesBill", billField: "accessoriesBill" },
+  { key: "insurance", label: "In-house Insurance", flatValue: 200, pctValue: 0, flagField: "insurance", billField: "insuranceBill" },
+  { key: "finance", label: "In-house Finance", flatValue: 200, pctValue: 0, flagField: "finance", billField: "financeBill" },
+] : [
   { key: "accessories", label: "Accessories", flatValue: 0, pctValue: 10, flagField: "accessoriesBill", billField: "accessoriesBill" },
   { key: "warranty", label: O("River Care Warranty", "Extended Warranty / Shield of Trust"), flatValue: O(150, 800), pctValue: 0, flagField: "warranty", billField: "warrantyBill" },
   { key: "coating", label: O("Body Coating", "Car Coating"), flatValue: O(100, 600), pctValue: 0, flagField: "coating", billField: "coatingBill" },
@@ -5735,22 +6044,23 @@ function AdminInvoiceScreen({ gstin, billingEmail, onBack, showToast }) {
 const ADMIN_AGENTS_SEED = [
   {
     id: 1, name: `${TEST_TITLE} Reminder`, kind: "Robo Call", status: "running",
-    trigger: `24h before a scheduled ${testNoun}`,
+    trigger: O(`24h before a scheduled ${testNoun}`, `24h before a scheduled ${testNoun}`,
+      `24h before a ${testNoun} booked on the Ather website / app or at the Space`),
     calls: 380, connected: 312, outcome: "No-show rate: 34% → 19%",
     // Value = the on-road value of the bookings traced back (River ≈ ₹1.7 L a scooter, Hyundai ≈ ₹14 L a car).
-    costPerCall: 1.10, cost: 418, value: O(1010000, 8400000), valueNote: "6 bookings traced to attendees who'd have no-showed",
+    costPerCall: 1.10, cost: 418, value: O(1010000, 8400000, 930000), valueNote: "6 bookings traced to attendees who'd have no-showed",
   },
   {
     id: 3, name: "Cold Lead Re-engagement", kind: "Voice AI", status: "running",
     trigger: "Lead marked Lost <3m, no contact in 30 days",
     calls: 210, connected: 96, outcome: "34 leads reactivated, 6 booked",
-    costPerCall: 8, cost: 1680, value: O(1010000, 8400000), valueNote: "6 bookings from leads written off as lost",
+    costPerCall: 8, cost: 1680, value: O(1010000, 8400000, 930000), valueNote: "6 bookings from leads written off as lost",
   },
   {
     id: 4, name: "Post-Delivery Feedback & Referral", kind: "Voice AI", status: "paused",
     trigger: "3 days after vehicle delivery",
     calls: 150, connected: 89, outcome: "22 referrals captured, 3 booked",
-    costPerCall: 8, cost: 1200, value: O(505000, 4200000), valueNote: "3 sales from referred customers",
+    costPerCall: 8, cost: 1200, value: O(505000, 4200000, 465000), valueNote: "3 sales from referred customers",
   },
 ];
 
@@ -5899,7 +6209,7 @@ function AdminWalletScreen({ showToast }) {
   const [alertChannels, setAlertChannels] = useState(["SMS", "Email"]);
   const [alertPhone, setAlertPhone] = useState("+91 90080 11223");
   const [alertEmail, setAlertEmail] = useState("priya.nambiar@autoprism.in");
-  const [gstin, setGstin] = useState(O("27ABCDE1234F1Z5", "36ABCDE1234F1Z5"))   // GST state code: 27 Maharashtra · 36 Telangana;
+  const [gstin, setGstin] = useState(O("27ABCDE1234F1Z5", "36ABCDE1234F1Z5", "29ABCDE1234F1Z5"))   // GST state code: 27 Maharashtra · 36 Telangana · 29 Karnataka;
   const [billingEmail, setBillingEmail] = useState("accounts@autoprism.in");
   const [txns, setTxns] = useState(ADMIN_TXNS_SEED);
   const [viewingInvoice, setViewingInvoice] = useState(false);
@@ -6183,7 +6493,7 @@ function AdminCommissionsScreen({ showToast, org }) {
       </div>
 
       <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14, marginBottom: 12, opacity: addonsOn ? 1 : 0.55 }}>
-        <AdminSectionHeader title="Add-on incentives" blurb="Six products — flat, percentage, or both." on={addonsOn} onToggle={() => setAddonsOn(v => !v)} />
+        <AdminSectionHeader title="Add-on incentives" blurb={`${IS_ATHER ? "Seven" : "Six"} products — flat, percentage, or both.`} on={addonsOn} onToggle={() => setAddonsOn(v => !v)} />
         {addons.map((a, i) => (
           <AdminFlatOrPct key={a.key} label={a.label} disabled={!addonsOn} flat={a.flatValue} pct={a.pctValue}
             onFlat={(v) => setAddons(as => as.map((x, ix) => ix === i ? { ...x, flatValue: v } : x))}
@@ -6297,7 +6607,7 @@ function MyAccountScreen({ showToast }) {
         </AdminField>
         <AdminField label="Email ID"><AdminInput value={email} onChange={e => setEmail(e.target.value)} /></AdminField>
         <AdminField label="Language">
-          <AdminSelect value={language} onChange={setLanguage} options={O(["English", "Hindi", "Marathi", "Gujarati", "Tamil"], ["English", "Hindi", "Telugu", "Urdu", "Kannada"])} />
+          <AdminSelect value={language} onChange={setLanguage} options={O(["English", "Hindi", "Marathi", "Gujarati", "Tamil"], ["English", "Hindi", "Telugu", "Urdu", "Kannada"], ["English", "Kannada", "Hindi", "Tamil", "Malayalam"])} />
         </AdminField>
 
         <AdminDivider />

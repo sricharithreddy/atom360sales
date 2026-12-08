@@ -2,7 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from "re
 import { stockFor, unitsOf, PUNE_STORES, INVENTORY_AS_OF } from "../data/epicRiverInventory.js";
 import { MetricBox, MetricGrid } from "../ui/MetricGlass.jsx";
 import { LEADS as POOL_ALL, leadsFor, TELECALLER, STORE_NAMES } from "../data/epicRiverLeads.js";
-import { OEM, IS_HYUNDAI, VEHICLE, VEHICLES, Vehicle, Vehicles, testNoun, TestNoun, TestNounPlural, TEST_TITLE, DEALER, MODEL_NAMES, coloursOf, onRoadPrice } from "../oem/index.js";
+import { OEM, IS_HYUNDAI, IS_ATHER, IS_MULTI_MODEL, softwarePackPrice, VEHICLE, VEHICLES, Vehicle, Vehicles, testNoun, TestNoun, TestNounPlural, TEST_TITLE, DEALER, MODEL_NAMES, coloursOf, onRoadPrice } from "../oem/index.js";
 import {
   AlertTriangle, BarChart3, Calendar, Camera, Bike, Car as CarIcon, Check, CheckCircle2, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardList, Clock, Copy, Download, Eye, FileText, Filter, GraduationCap, Headphones, Image, Link2, Lock, LogOut, Mail, MapPin, Menu, MessageSquare, Mic, MoreHorizontal, Navigation, Package, Pause, Pencil, Phone, Play, PlayCircle, Plus, Search, Settings, Sparkles, Square, Star, Store, Tag, TrendingUp, User, UserPlus, Users, Wind, X, Zap,
 } from "lucide-react";
@@ -10,11 +10,25 @@ import {
 /* ============================== OEM ==============================
    One file serves both OEMs (src/oem): River (Epic River, Indie scooters) and Hyundai
    (Autoprism Hyundai, cars). `hy(hyundai, river)` picks the active one's copy or sample data;
-   River content is kept exactly as it was. The two demo showrooms are L014 / L015 in both. */
-const hy = (h, r) => (IS_HYUNDAI ? h : r);
+   River content is kept exactly as it was. The two demo showrooms are L014 / L015 in every OEM.
+   Ather (Autoprism Electric, Ather Space, Bengaluru) is a 2W EV like River but multi-model like
+   Hyundai: `hy(hyundai, river, ather)` takes an optional Ather value (omitted → River's, for
+   copy that is generic 2W-EV wording); `mm(multiModel, river)` picks the multi-model data path. */
+const hy = (h, r, a) => (IS_HYUNDAI ? h : IS_ATHER && a !== undefined ? a : r);
+const mm = (m, r) => (IS_MULTI_MODEL ? m : r);
 const Car = IS_HYUNDAI ? CarIcon : Bike;          // the vehicle icon
-const BR1 = STORE_NAMES.L014;                      // "Aundh" / "Kondapur"
-const BR2 = STORE_NAMES.L015;                      // "Shivaji Nagar" / "Banjara Hills"
+const BR1 = STORE_NAMES.L014;                      // "Aundh" / "Kondapur" / "Indiranagar"
+const BR2 = STORE_NAMES.L015;                      // "Shivaji Nagar" / "Banjara Hills" / "Koramangala"
+// Ather only: the AtherStack Pro pack and the Eight70 battery warranty, from src/oem/ather.js.
+const STACK_PRO = (OEM.softwarePacks || [])[0] || null;
+const EIGHT70 = OEM.protectionPlans.find(p => p.id === "eight70") || null;
+// A model flagged `isNew` in the catalogue (Ather: the Konarc, launched Aug 2026) gets a "New" tag
+// wherever a model list is shown. No River / Hyundai model carries the flag.
+const isNewModel = (name) => !!OEM.models.find(m => m.name === name)?.isNew;
+function NewTag() {
+  return <span style={{ display: "inline-block", marginLeft: 5, padding: "1px 5px", borderRadius: 5, background: "#E8F7F0", color: "#0F7A55",
+    fontSize: 8.5, fontWeight: 800, letterSpacing: 0.4, textTransform: "uppercase", verticalAlign: "middle", lineHeight: 1.4 }}>New</span>;
+}
 
 /* ============================== TOKENS ============================== */
 const C = {
@@ -127,10 +141,11 @@ const PAYMENT_SOURCES = [
 // know the model use colourOptionsFor().
 const COLOR_OPTIONS = hy(
   ["Atlas White", "Abyss Black", "Titan Grey", "Fiery Red", "Starry Night", "Typhoon Silver", "Hazel Blue", "Ranger Khaki", "Robust Emerald Pearl"],
-  ["Monsoon Blue", "Summer Red", "Spring Yellow", "Winter White", "Storm Grey"]);
+  ["Monsoon Blue", "Summer Red", "Spring Yellow", "Winter White", "Storm Grey"],
+  ["Siachen White", "Pangong Blue", "Deccan Grey", "Cosmic Black", "Still White", "Space Grey", "Quartz White with Blue", "Majestic Grey with Black"]);
 // Colours a model + variant actually comes in (River: all five on every variant).
 function colourOptionsFor(model, variant) {
-  if (!IS_HYUNDAI || !model) return COLOR_OPTIONS;
+  if (!IS_MULTI_MODEL || !model) return COLOR_OPTIONS;
   const list = coloursOf(model, variant || null).map(c => c.name);
   return list.length ? list : COLOR_OPTIONS;
 }
@@ -146,29 +161,29 @@ function commPrefMeta(key) { return COMM_PREFS.find(c => c.key === key) || null;
 function channelBlocked(lead, channel) { return !!lead.commPref && lead.commPref !== channel; }
 // River sells one model — the Indie. Variants are charger (750W / 480W) × River Care plan.
 // Hyundai: every current model and variant from the catalogue (src/oem/hyundaiCatalogue.js).
-const MODELS = hy(MODEL_NAMES, ["Indie"]);
+const MODELS = mm(MODEL_NAMES, ["Indie"]);
 // On-road prices in lakh. River: Maharashtra price sheet, Sep 2026, after PM E-DRIVE subsidy.
 // Hyundai: ex-showroom + Telangana road tax + insurance + registration (+ TCS) via onRoadPrice().
-const VARIANT_PRICES = hy(
+const VARIANT_PRICES = mm(
   Object.fromEntries(OEM.models.map(m => [m.name, Object.fromEntries(m.variants.map(v => [v.name, +(onRoadPrice(m.name, v.name).total / 1e5).toFixed(2)]))])),
   {
   "Indie": { "750W": 1.67, "750W + Plus Two": 1.73, "750W + Plus Five": 1.77, "480W": 1.63, "480W + Plus Two": 1.69, "480W + Plus Five": 1.73 },
 });
-const MODEL_VARIANTS = hy(
+const MODEL_VARIANTS = mm(
   Object.fromEntries(OEM.models.map(m => [m.name, m.variants.map(v => v.name)])),
   {
   "Indie": ["750W", "750W + Plus Two", "750W + Plus Five", "480W", "480W + Plus Two", "480W + Plus Five"],
 });
 // Ex-showroom by "Model Variant", in rupees — what the quote builder starts from.
 // River: after subsidy, by charger; insurance + RSA, RTO and the River Care plan are added on top.
-const QUOTE_EX_SHOWROOM = hy(
+const QUOTE_EX_SHOWROOM = mm(
   Object.fromEntries(OEM.models.flatMap(m => m.variants.map(v => [`${m.name} ${v.name}`, v.exShowroom]))),
   { "Indie 750W": 154799, "Indie 480W": 150799 });
 const YET_TO_DECIDE = "Yet to decide";
 
 // Price range per model (lakh, on-road). The Indie's variants carry their own price from
 // the price sheet; the range is only a fallback for anything not on it.
-const MODEL_PRICE_RANGE = hy(
+const MODEL_PRICE_RANGE = mm(
   Object.fromEntries(Object.entries(VARIANT_PRICES).map(([m, vp]) => [m, [Math.min(...Object.values(vp)), Math.max(...Object.values(vp))]])),
   {
   "Indie": [1.63, 1.77],
@@ -192,6 +207,11 @@ const DISCOUNTS = hy({
   model: { "Indie": 1000 },
   variant: { "Indie::480W": 4000 },
   color: { "Indie::750W + Plus Five::Storm Grey": 2500 },
+}, {
+  // Ather (demo): a blanket offer on the slow-moving 450S, one Rizta variant, one matte 450X colour.
+  model: { "450S": 3000 },
+  variant: { "Rizta::S 2.9 kWh": 2000 },
+  color: { "450X::2.9 kWh::Hyper Sand": 2500 },
 });
 function discountFor(model, variant, color) {
   if (DISCOUNTS.color[`${model}::${variant}::${color}`] != null) return DISCOUNTS.color[`${model}::${variant}::${color}`];
@@ -363,7 +383,8 @@ const ROLE_COLOR_2 = { "Sales Executive": C.primary, "Team Leader": C.purple, "M
 const SOURCE_COLOR = {
   "Website": C.cold, "Facebook Ad": C.purple, "Google": C.cold, "OLX": C.warm, "Referral": C.green,
   "Instagram Ad": C.purple, "YouTube Ad": C.purple, "SMS Campaign": C.cold, "Email Campaign": C.cold,
-  ...hy({ "Hyundai Click to Buy": C.cold, "CarDekho": C.warm, "CarWale": C.warm }, { "BikeDekho": C.warm, "BikeWale": C.warm }), "Justdial": C.warm,
+  ...hy({ "Hyundai Click to Buy": C.cold, "CarDekho": C.warm, "CarWale": C.warm }, { "BikeDekho": C.warm, "BikeWale": C.warm },
+    { "Ather website": C.cold, "Ather app": C.cold, "BikeDekho": C.warm, "BikeWale": C.warm }), "Justdial": C.warm,
   "Employee Referral": C.green, "Corporate Tie-up": C.green, "Walk-in": C.green, "Others": C.faint,
 };
 const SOURCE_OPTIONS = Object.keys(SOURCE_COLOR);
@@ -453,7 +474,7 @@ const FEEDBACK_PENDING_ITEMS = [
   "Extended warranty papers", "Free service coupons", "Number plate",
 ];
 // River: official River accessory prices (fitment ₹118 extra per job). Hyundai: OEM.accessories.
-const ACCESSORY_OPTIONS = IS_HYUNDAI ? OEM.accessories : [
+const ACCESSORY_OPTIONS = IS_MULTI_MODEL ? OEM.accessories : [
   { key: "side_step", label: "Side Step", amount: 1449 },
   { key: "grab_rail", label: "Tubular Grab Rail", amount: 1199 },
   { key: "back_rest", label: "Back Rest", amount: 2199 },
@@ -473,14 +494,23 @@ const ACCESSORY_OPTIONS = IS_HYUNDAI ? OEM.accessories : [
   { key: "helmet_open", label: "Open Face Helmet", amount: 1499 },
   { key: "helmet_full", label: "Full-face Helmet", amount: 1999 },
 ];
-const DISCOUNT_LIMIT = hy(25000, 2500);
+const DISCOUNT_LIMIT = hy(25000, 2500, OEM.discount.cap);
 // River: periodic service pack (3 years) — dealer add-on, separate from the River Care warranty plans.
 // Hyundai: Shield of Trust (3-yr scheduled-maintenance package).
-const CARE_PACKAGE_AMOUNT = hy(OEM.protectionPlans.find(p => p.key === "sot")?.price, 1999);
-const CARE_PACKAGE_LABEL = hy("Shield of Trust (3-yr maintenance)", "Service Pack (3yr)");
+// Ather: the "care" slot is AtherStack Pro — priced per variant (careAmountFor), included on the 450 Apex.
+const CARE_PACKAGE_AMOUNT = hy(OEM.protectionPlans.find(p => p.key === "sot")?.price, 1999, STACK_PRO ? 15000 : 0);
+const CARE_PACKAGE_LABEL = hy("Shield of Trust (3-yr maintenance)", "Service Pack (3yr)", "AtherStack Pro (features + 5-yr battery warranty)");
+// "Model Variant" → the care-slot price (Ather: that variant's AtherStack Pro price; 0 = included).
+function careAmountFor(modelVariant) {
+  if (!IS_ATHER) return CARE_PACKAGE_AMOUNT;
+  const m = MODELS.find(x => modelVariant === x || String(modelVariant).startsWith(x + " "));
+  const p = m ? softwarePackPrice(m, String(modelVariant).slice(m.length + 1)) : null;
+  return p == null ? CARE_PACKAGE_AMOUNT : p;
+}
 // River Care "Plus Two": battery/vehicle warranty extended to 5 years. Hyundai: extended warranty to 5 yrs.
-const EXTENDED_WARRANTY_AMOUNT = hy(OEM.protectionPlans.find(p => p.key === "ew5")?.price, 5899);
-const EXTENDED_WARRANTY_LABEL = hy("Extended Warranty (5 yr)", "River Care Plus Two (5 yr warranty)");
+// Ather: Eight70 (8 yr / 80,000 km battery warranty, ≥70% health).
+const EXTENDED_WARRANTY_AMOUNT = hy(OEM.protectionPlans.find(p => p.key === "ew5")?.price, 5899, EIGHT70?.price);
+const EXTENDED_WARRANTY_LABEL = hy("Extended Warranty (5 yr)", "River Care Plus Two (5 yr warranty)", "Eight70 battery warranty (8 yr / 80,000 km)");
 const COLD_UNASSIGNED_DAYS = 3;
 
 const RIVER_CALL_QUEUE = [
@@ -705,9 +735,33 @@ const HY_CALL_QUEUE = {
   13: { model: "Grand i10 Nios", variant: "Sportz AMT" },
   14: { model: "Aura", variant: "S / Corporate", note: "Corporate enquiry for staff pool cars, budget approval pending at their end." },
 };
+// Ather versions (Autoprism Electric, Indiranagar / Koramangala): Rizta / Konarc / 450 interest,
+// Ather website / app test-ride bookings, exchanges of old petrol scooters, ₹0.9–1.4 L scooter loans.
+const AT_CALL_QUEUE = {
+  1:  { model: "Rizta", variant: "Z 3.7 kWh", exchange: { model: "Honda Activa 5G", variant: "DLX" },
+        note: "Very interested in the Rizta Z, CSD price confirmed. Asked to call back in 4 days to finalise — that date has passed." },
+  2:  { model: "450X", variant: "3.7 kWh", source: "Ather app", colorInterest: ["Stealth Blue"], finance: { loanAmount: "1.3" },
+        note: "SE promised a revised quote with AtherStack Pro and Eight70 — hasn't followed up since." },
+  3:  { model: "Rizta", variant: "S 2.9 kWh", source: "BikeWale",
+        note: "Confirmed budget and wants exchange for her old Access. Ready to test ride the Rizta — needs an SE assigned." },
+  4:  { model: "Rizta", variant: "Z 2.9 kWh", source: "Ather website", exchange: { model: "Honda Activa 6G", variant: "STD", odometer: "41000" }, finance: { loanAmount: "1.1" },
+        note: "Booked a test ride on the Ather website for Saturday. Has a 2017 Activa to exchange." },
+  5:  { model: "Rizta", variant: "S 3.7 kWh" },
+  6:  { model: "450X", variant: "2.9 kWh", source: "Ather website", note: "Test-ride booking from the Ather website, not yet attempted." },
+  7:  { model: "Konarc", variant: "S 125 km" },
+  8:  { model: "Rizta", variant: "Z 2.9 kWh", finance: { loanAmount: "1.1" },
+        note: "Comparing with the TVS iQube ST. Wants best possible discount before deciding." },
+  9:  { model: "Rizta", variant: "Z 3.7 kWh", source: "Ather website",
+        note: "Lives in an apartment — asked if the Ather Duo home charger can go in the basement parking, and where the nearest Ather Grid is." },
+  10: { model: "Konarc", variant: "S 100 km" },
+  11: { model: "450 Apex", variant: "3.7 kWh" },
+  12: { model: "450S", variant: "2.9 kWh" },
+  13: { model: "Konarc", variant: "S 161 km" },
+  14: { model: "Konarc", variant: "S 100 km", note: "Fleet enquiry for last-mile delivery riders on the Konarc, budget approval pending at their end." },
+};
 const toBranch = (b) => (b === "Aundh" ? BR1 : b === "Shivaji Nagar" ? BR2 : b);
-const CALL_QUEUE = IS_HYUNDAI ? RIVER_CALL_QUEUE.map(l => {
-  const { exchange, finance, note, ...rest } = HY_CALL_QUEUE[l.id] || {};
+const CALL_QUEUE = IS_MULTI_MODEL ? RIVER_CALL_QUEUE.map(l => {
+  const { exchange, finance, note, ...rest } = (IS_HYUNDAI ? HY_CALL_QUEUE : AT_CALL_QUEUE)[l.id] || {};
   return {
     ...l, ...rest,
     location: toBranch(l.location),
@@ -862,7 +916,12 @@ function VoiceNoteField({ value, onChange, recording, onRecordingChange, placeho
     setState("processing");
     // Stand-in for server-side transcription + summarisation.
     setTimeout(() => {
-      const samples = IS_HYUNDAI ? [
+      const samples = IS_ATHER ? [
+        { summary: "Wants the on-road price in writing; comparing with the TVS iQube.", transcript: "He asked me to send the full on-road price on WhatsApp. Said he's also looking at the TVS iQube and wants to compare before deciding." },
+        { summary: "Bringing spouse Saturday; keen on the Rizta Z with AtherStack Pro.", transcript: "He wants to bring his wife this Saturday for a test ride. Seemed keen on the Rizta Z 3.7 kWh with AtherStack Pro, asked how much fits under the seat and in the frunk." },
+        { summary: "Exchange for 2017 Activa; wants valuation first.", transcript: "He has a 2017 Activa he wants to exchange. Asked what valuation we'd give before he commits to anything." },
+        { summary: "Asked about home charging and the nearest Ather Grid.", transcript: "She lives in an apartment and asked whether the home charger can be installed in the basement parking, and where the nearest Ather Grid fast charger is." },
+      ] : IS_HYUNDAI ? [
         { summary: "Wants the on-road price in writing; comparing with the Kia Seltos.", transcript: "He asked me to send the full on-road price on WhatsApp. Said he's also looking at the Kia Seltos and wants to compare before deciding." },
         { summary: "Bringing spouse Saturday; keen on the Creta automatic.", transcript: "He wants to bring his wife this Saturday to see the car. Seemed keen on the Creta IVT automatic, asked how much luggage fits in the boot." },
         { summary: "Exchange for 2017 Swift; wants valuation first.", transcript: "He has a 2017 Maruti Swift he wants to exchange. Asked what valuation we'd give before he commits to anything." },
@@ -1258,22 +1317,26 @@ function financeTrackStatus(lead) {
 // First-year insurance + RSA for an ex-showroom price. River: ~₹10,889 on the 750W price sheet.
 // Hyundai: OEM.priceSheet.insurancePct (≈3.2% of ex-showroom, demo assumption).
 function insuranceFor(exShowroom) {
+    // Ather: flat first-year comprehensive + 5-yr third party from OEM.priceSheet (demo assumption).
+    if (IS_ATHER) return OEM.priceSheet.insurance;
     return Math.round(exShowroom * hy(OEM.priceSheet.insurancePct, 0.07034));
   }
 // RTO line. River: EVs are road-tax exempt in Maharashtra, so RTO is registration + smart card only
 // (~₹1,060 on the Indie). Hyundai: Telangana life tax by ex-showroom slab + registration
 // (OEM.priceSheet; electric models exempt).
 function rtoFor(exShowroom, fuel) {
+    // Ather: Karnataka exempts EVs from road tax — registration + HSRP + handling (OEM.priceSheet.rto).
+    if (IS_ATHER) return OEM.priceSheet.rto;
     if (!IS_HYUNDAI) return Math.round(exShowroom * 0.00685);
     const ps = OEM.priceSheet;
     const rate = fuel === "Electric" ? ps.evRoadTax : ps.roadTaxSlabs.find(([upTo]) => exShowroom <= upTo)[1];
     return Math.round(exShowroom * rate) + ps.registration;
   }
-function computeQuoteBreakup(exShowroom, discountRupees, accessoriesRupees, includeInsurance, includeWarranty, includeCare, fuel) {
+function computeQuoteBreakup(exShowroom, discountRupees, accessoriesRupees, includeInsurance, includeWarranty, includeCare, fuel, careAmount = CARE_PACKAGE_AMOUNT) {
     const rto = rtoFor(exShowroom, fuel);
     const insurance = includeInsurance ? insuranceFor(exShowroom) : 0;
     const warranty = includeWarranty ? EXTENDED_WARRANTY_AMOUNT : 0;
-    const care = includeCare ? CARE_PACKAGE_AMOUNT : 0;
+    const care = includeCare ? careAmount : 0;
     const tcs = exShowroom > 1e6 ? Math.round(exShowroom * 0.01) : 0;
     const handling = 0;
     const accessories = accessoriesRupees || 0;
@@ -2367,6 +2430,7 @@ function ModelInterestPicker({ value, onChange, colorValue, onColorChange }) {
   color: isActive ? C.primary : hasSelection ? C.ink : C.sub
 }}>
     {model}
+    {isNewModel(model) && <NewTag />}
   </span>
   {hasSelection && <span style={{
   width: 6,
@@ -2416,7 +2480,7 @@ function ModelInterestPicker({ value, onChange, colorValue, onColorChange }) {
   overflowY: "auto",
   padding: 5
 }}>
-    {COLOR_OPTIONS.map((color, i) => {
+    {(IS_ATHER ? colourOptionsFor(activeModel) : COLOR_OPTIONS).map((color, i, list) => {
   const on = colorValue.includes(color);
   return <button onClick={() => toggleColor(color)} style={{
   display: "flex",
@@ -2425,7 +2489,7 @@ function ModelInterestPicker({ value, onChange, colorValue, onColorChange }) {
   width: "100%",
   background: "none",
   border: "none",
-  borderBottom: i < COLOR_OPTIONS.length - 1 ? `1px solid ${C.border}` : "none",
+  borderBottom: i < list.length - 1 ? `1px solid ${C.border}` : "none",
   cursor: "pointer",
   padding: "8px 6px",
   textAlign: "left"
@@ -3804,7 +3868,7 @@ function QualificationCallForm({ lead, onSave, onCancel, channel, allLeads, show
 }}>
     Registered City
   </div>
-  <input value={exchangeRegisteredCity} onChange={e => setExchangeRegisteredCity(e.target.value)} placeholder={hy("e.g. Hyderabad", "e.g. Pune")} style={{
+  <input value={exchangeRegisteredCity} onChange={e => setExchangeRegisteredCity(e.target.value)} placeholder={hy("e.g. Hyderabad", "e.g. Pune", "e.g. Bengaluru")} style={{
   width: "100%",
   border: `1px solid ${C.borderStrong}`,
   borderRadius: 8,
@@ -4854,7 +4918,7 @@ function ReactivationCallForm({ lead, onSave, onCancel, channel, allLeads, showT
 }}>
     Registered City
   </div>
-  <input value={exchangeRegisteredCity} onChange={e => setExchangeRegisteredCity(e.target.value)} placeholder={hy("e.g. Hyderabad", "e.g. Pune")} style={{
+  <input value={exchangeRegisteredCity} onChange={e => setExchangeRegisteredCity(e.target.value)} placeholder={hy("e.g. Hyderabad", "e.g. Pune", "e.g. Bengaluru")} style={{
   width: "100%",
   border: `1px solid ${C.borderStrong}`,
   borderRadius: 8,
@@ -5695,7 +5759,7 @@ function ReactivationCallForm({ lead, onSave, onCancel, channel, allLeads, showT
   color: C.faint,
   marginTop: 2
 }}>
-    {Object.entries(availability.byBranch).map(([b, n]) => `${b} ${n}`).join(" · ")}{hy(" · stock by variant and colour; extended warranty and accessories are added at booking", " · stock is by charger; the River Care plan is added at booking")}
+    {Object.entries(availability.byBranch).map(([b, n]) => `${b} ${n}`).join(" · ")}{hy(" · stock by variant and colour; extended warranty and accessories are added at booking", " · stock is by charger; the River Care plan is added at booking", " · stock by variant and colour; AtherStack Pro, Eight70 and accessories are added at booking")}
   </div>
 </> : <span style={{
   fontFamily: F,
@@ -6107,10 +6171,10 @@ function TestDriveForm({ onSave, onCancel, allLeads, excludeLeadId, showToast, c
 function QuoteForm({ model, leadVariant, onSave, onCancel }) {
     // Hyundai: the lead's model's variants (the full catalogue is 100+ lines), starting on the
     // variant the customer asked about. River: both Indie chargers.
-    const variantOptions = IS_HYUNDAI && MODEL_VARIANTS[model]
+    const variantOptions = IS_MULTI_MODEL && MODEL_VARIANTS[model]
       ? MODEL_VARIANTS[model].map(v => `${model} ${v}`)
       : Object.keys(QUOTE_EX_SHOWROOM);
-    const [variant, setVariant] = useState(() => IS_HYUNDAI && QUOTE_EX_SHOWROOM[`${model} ${leadVariant}`] !== void 0 ? `${model} ${leadVariant}`
+    const [variant, setVariant] = useState(() => IS_MULTI_MODEL && QUOTE_EX_SHOWROOM[`${model} ${leadVariant}`] !== void 0 ? `${model} ${leadVariant}`
       : model && QUOTE_EX_SHOWROOM[model] !== void 0 ? model : variantOptions[0]);
     const [selectedAccessories, setSelectedAccessories] = useState([]);
     const [includeInsurance, setIncludeInsurance] = useState(true);
@@ -6123,8 +6187,11 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
       const a = ACCESSORY_OPTIONS.find((x) => x.key === key);
       return sum + (a?.amount || 0);
     }, 0);
-    const quoteFuel = IS_HYUNDAI ? OEM.models.flatMap(m => m.variants.map(v => [`${m.name} ${v.name}`, v.fuel])).find(([k]) => k === variant)?.[1] : null;
-    const breakup = computeQuoteBreakup(exShowroomNum, parseInt(discount) || 0, accessoriesTotal, includeInsurance, includeWarranty, includeCare, quoteFuel);
+    const quoteFuel = IS_MULTI_MODEL ? OEM.models.flatMap(m => m.variants.map(v => [`${m.name} ${v.name}`, v.fuel])).find(([k]) => k === variant)?.[1] : null;
+    // Ather: AtherStack Pro is priced per variant and already included on the 450 Apex.
+    const careAmount = careAmountFor(variant);
+    const careIncluded = IS_ATHER && careAmount === 0;
+    const breakup = computeQuoteBreakup(exShowroomNum, parseInt(discount) || 0, accessoriesTotal, includeInsurance, includeWarranty, includeCare && !careIncluded, quoteFuel, careAmount);
     const toggleAccessory = (key) => setSelectedAccessories((s) => s.includes(key) ? s.filter((x) => x !== key) : [...s, key]);
     const discountOverLimit = (parseInt(discount) || 0) > DISCOUNT_LIMIT;
     const canSubmit = !!variant && !discountOverLimit;
@@ -6251,8 +6318,8 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
 }, {
   checked: includeCare,
   onToggle: () => setIncludeCare(v => !v),
-  label: CARE_PACKAGE_LABEL,
-  amount: CARE_PACKAGE_AMOUNT,
+  label: careIncluded ? "AtherStack Pro — included on this variant" : CARE_PACKAGE_LABEL,
+  amount: careAmount,
   hint: null
 }].map((item, i) => <button onClick={item.onToggle} style={{
   display: "flex",
@@ -6325,7 +6392,7 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
   <div style={{
   marginBottom: 12
 }}>
-    <DropdownChecklist options={ACCESSORY_OPTIONS.map(a => ({
+    <DropdownChecklist options={ACCESSORY_OPTIONS.filter(a => !IS_ATHER || !/^Rizta /.test(a.label) || String(variant).startsWith("Rizta ")).map(a => ({
   key: a.key,
   label: a.label,
   amount: a.amount
@@ -6965,7 +7032,7 @@ function AddLeadForm({ onSave, onCancel, customSources, onAddCustomSource }) {
 }}>
     Registered City
   </div>
-  <input value={exchangeRegisteredCity} onChange={e => setExchangeRegisteredCity(e.target.value)} placeholder={hy("e.g. Hyderabad", "e.g. Pune")} style={{
+  <input value={exchangeRegisteredCity} onChange={e => setExchangeRegisteredCity(e.target.value)} placeholder={hy("e.g. Hyderabad", "e.g. Pune", "e.g. Bengaluru")} style={{
   width: "100%",
   border: `1px solid ${C.borderStrong}`,
   borderRadius: 8,
@@ -8398,6 +8465,8 @@ function QuoteShareScreen({ lead, quote, onMediumUsed, onDone }) {
       `Insurance: ${formatINR(quote.insurance)}`,
       ...quote.tcs > 0 ? [`TCS: ${formatINR(quote.tcs)}`] : [],
       `Handling: ${formatINR(quote.handling)}`,
+      ...IS_ATHER && quote.care > 0 ? [`AtherStack Pro: ${formatINR(quote.care)}`] : [],
+      ...IS_ATHER && quote.warranty > 0 ? [`Eight70 battery warranty: ${formatINR(quote.warranty)}`] : [],
       ...quote.accessories > 0 ? [`Accessories: ${formatINR(quote.accessories)}`] : [],
       ...quote.discount > 0 ? [`Discount: -${formatINR(quote.discount)}`] : [],
       "",
@@ -8419,6 +8488,9 @@ function QuoteShareScreen({ lead, quote, onMediumUsed, onDone }) {
       ["Insurance (1st year)", quote.insurance],
       ...quote.tcs > 0 ? [["TCS", quote.tcs]] : [],
       ["Handling & Logistics", quote.handling],
+      // Ather: the add-ons are lines of their own so the breakdown adds up to the total.
+      ...IS_ATHER && quote.care > 0 ? [["AtherStack Pro", quote.care]] : [],
+      ...IS_ATHER && quote.warranty > 0 ? [["Eight70 battery warranty", quote.warranty]] : [],
       ...quote.accessories > 0 ? [["Accessories", quote.accessories]] : [],
       ...quote.discount > 0 ? [["Discount", -quote.discount]] : []
     ];
@@ -8942,7 +9014,7 @@ function PostDeliveryScreen({ leads, onUpdateLead, showToast }) {
 
 // Every River is electric — the whole line-up gets the EV detail block. Hyundai: the models whose
 // variants are all electric (Creta Electric, Ioniq 5).
-const EV_MODELS = hy(OEM.models.filter(m => m.variants.every(v => v.fuel === "Electric")).map(m => m.name), ["Indie"]);
+const EV_MODELS = mm(OEM.models.filter(m => m.variants.every(v => v.fuel === "Electric")).map(m => m.name), ["Indie"]);
 const isEV = (model) => EV_MODELS.includes(model);
 
 // Waiting period when nothing is in stock or in transit for a combination. Real dealerships
@@ -8951,7 +9023,7 @@ const isEV = (model) => EV_MODELS.includes(model);
 const WAITING_WEEKS = hy({
   "Creta": 6, "Creta Electric": 8, "Creta N Line": 6, "Alcazar": 6, "Venue": 4, "Venue N Line": 4, "Verna": 4,
   "Exter": 3, "i20": 3, "i20 N Line": 4, "Grand i10 Nios": 2, "Aura": 2, "Ioniq 5": 10, "Prime HB": 3, "Prime SD": 3,
-}, { "Indie": 2 });
+}, { "Indie": 2 }, { "Rizta": 2, "Konarc": 3, "450X": 2, "450S": 2, "450 Apex": 4 });
 
 const UNIT_STATUS = {
   in_stock:   { label: "In Stock",   color: C.green,  soft: C.greenSoft },
@@ -8976,9 +9048,23 @@ const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
 // Keys are charger|colour for River and model|variant|colour for Hyundai (see holdKey). Hyundai:
 // every Venue HX10 Dragon Red is held (the waitlist's plain case); every Creta SX MT Petrol Titan Grey
 // is held and one more is on its way to Kondapur.
-const holdKey = (model, variant, color) => (IS_HYUNDAI ? `${model}|${variant}|${color}` : `${chargerOf(variant)}|${color}`);
-const SEEDED_HOLD_COMBOS = hy(["Venue|HX10|Dragon Red", "Creta|SX MT Petrol|Titan Grey"], ["480W|Spring Yellow", "480W|Storm Grey"]);
-const SEEDED_HOLDERS = IS_HYUNDAI ? [
+// Ather: every Rizta Z 2.9 kWh Deccan Grey is held (waitlist's plain case); every 450X 3.7 kWh Space Grey
+// is held and one more is on its way to Indiranagar.
+const holdKey = (model, variant, color) => (IS_MULTI_MODEL ? `${model}|${variant}|${color}` : `${chargerOf(variant)}|${color}`);
+const SEEDED_HOLD_COMBOS = hy(["Venue|HX10|Dragon Red", "Creta|SX MT Petrol|Titan Grey"], ["480W|Spring Yellow", "480W|Storm Grey"],
+  ["Rizta|Z 2.9 kWh|Deccan Grey", "450X|3.7 kWh|Space Grey"]);
+const SEEDED_HOLDERS = IS_ATHER ? [
+  { name: "Kavya Gowda", phone: "+91 98450 41107", by: "Rahul Kumar", ago: 3 },
+  { name: "Omkar Hegde", phone: "+91 98860 22874", by: "Divya Pillai", ago: 6 },
+  { name: "Sneha Rao", phone: "+91 97400 10592", by: "Arjun Nair", ago: 2 },
+  { name: "Imran Pasha", phone: "+91 99000 66418", by: "Rahul Kumar", ago: 8 },
+  { name: "Pooja Shenoy", phone: "+91 98451 37721", by: "Divya Pillai", ago: 1 },
+  { name: "Aniket Kamath", phone: "+91 90080 58263", by: "Arjun Nair", ago: 5 },
+  { name: "Rakshita Bhat", phone: "+91 98804 90145", by: "Rahul Kumar", ago: 4 },
+  { name: "Sameer Ahmed", phone: "+91 97316 11836", by: "Divya Pillai", ago: 9 },
+  { name: "Nisha Prabhu", phone: "+91 99018 24519", by: "Arjun Nair", ago: 2 },
+  { name: "Varun Shetty", phone: "+91 98863 73302", by: "Rahul Kumar", ago: 7 },
+] : IS_HYUNDAI ? [
   { name: "Kavya Reddy", phone: "+91 98480 41107", by: "Rahul Kumar", ago: 3 },
   { name: "Omkar Rao", phone: "+91 98490 22874", by: "Divya Pillai", ago: 6 },
   { name: "Sneha Varma", phone: "+91 97010 10592", by: "Arjun Nair", ago: 2 },
@@ -8998,7 +9084,8 @@ const SEEDED_HOLDERS = IS_HYUNDAI ? [
   { name: "Harsh Wagh", phone: "+91 98605 12490", by: "Arjun Nair", ago: 6 },
 ];
 const SEEDED_TRANSIT = hy([{ model: "Creta", variant: "SX MT Petrol", color: "Titan Grey", branch: BR1, etaDays: 6 }],
-  [{ variant: "480W", color: "Storm Grey", branch: "Aundh", etaDays: 4 }]);
+  [{ variant: "480W", color: "Storm Grey", branch: "Aundh", etaDays: 4 }],
+  [{ model: "450X", variant: "3.7 kWh", color: "Space Grey", branch: BR1, etaDays: 4 }]);
 // Plan-variants ("750W + Plus Two") all draw on their charger's physical pool.
 function chargerOf(variant) { return String(variant || "").split(" + ")[0]; }
 function withCharger(variant, charger) { return [charger, ...String(variant || "").split(" + ").slice(1)].join(" + "); }
@@ -9008,8 +9095,21 @@ function seededHeldCount(variant, color, model) {
   return Object.values(PUNE_STORES).reduce((n, id) => n + unitsOf(id, chargerOf(variant), color, model), 0);
 }
 // EV block for a new unit. River: every Indie (charger by variant). Hyundai: Creta Electric / Ioniq 5.
+// Ather: battery, IDC range and the home charger that comes in the box, from the catalogue.
+const ATHER_HOME_CHARGER = { "Rizta S": "Portable charger · 0–80% ~6 h", "Rizta Z": "Ather Duo home charger · 0–80% ~4.5 h",
+  "450S": "Portable charger · 0–80% ~6 h", "450X": "Ather Dot home charger · 0–80% ~4.5 h", "450 Apex": "Ather Dot home charger · 0–80% ~4.5 h",
+  "Konarc": "Portable charger · 0–80% ~5 h" };
+function atherEvSpec(model, variant) {
+  const v = OEM.models.find(m => m.name === model)?.variants.find(x => x.name === variant);
+  if (!v) return null;
+  const kwh = parseFloat(String(v.engine).replace("≈", ""));
+  const key = model === "Rizta" ? `Rizta ${variant[0]}` : model;
+  return { batteryKwh: kwh, rangeKm: v.range, charger: (ATHER_HOME_CHARGER[key] || "Portable charger") + " · Ather Grid fast charging",
+    batteryWarranty: model === "450 Apex" ? "5 yrs / 60,000 km (AtherStack Pro included)" : "3 yrs / 30,000 km (5 yrs with AtherStack Pro; Eight70 at booking)" };
+}
 function evSpecFor(model, variant) {
   if (!isEV(model)) return null;
+  if (IS_ATHER) return atherEvSpec(model, variant);
   if (!IS_HYUNDAI) return {
     batteryKwh: 4,
     rangeKm: 161,
@@ -9033,7 +9133,7 @@ function buildInventoryUnits() {
       id: `U${seq}`,
       category: "new",
       model, variant, color, branch,
-      vin: `${hy("MALC", "MD9RIV")}${String(h % 900 + 100)}${model.slice(0, 2).toUpperCase()}${String(seq).padStart(5, "0")}`,
+      vin: `${hy("MALC", "MD9RIV", "MEXATH")}${String(h % 900 + 100)}${model.slice(0, 2).toUpperCase()}${String(seq).padStart(5, "0")}`,
       chassis: `CH${String(h % 90000 + 10000)}${seq}`,
       engineNo: ev ? null : `EN${String((h * 7) % 90000 + 10000)}${seq}`,
       motorNo: ev ? `MT${String((h * 7) % 90000 + 10000)}${seq}` : null,
@@ -9076,7 +9176,30 @@ function buildInventoryUnits() {
 
 // Demo and used scooters are a much smaller, hand-listed set — they're individual assets, not
 // allocations off a production line, so they carry odometer and ownership instead of ETA.
-const DEMO_USED_UNITS = IS_HYUNDAI ? [
+// Ather: Indiranagar / Koramangala demo scooters (3 each in the shared inventory; three listed here) and
+// used scooters — older Ather trade-ins.
+const AT_DEMO_USED_UNITS = [
+  { id: "D1", category: "demo", model: "Rizta", variant: "Z 3.7 kWh", color: "Pangong Blue",
+    vin: "MEXATHDEMO0001", chassis: "CHD10001", engineNo: null, motorNo: "MTD10001", status: "in_stock",
+    branch: BR1, odometer: "1,650 km", mfgMonth: "Jun 2026", priceLakh: 1.59, blockedFor: null },
+  { id: "D2", category: "demo", model: "450X", variant: "3.7 kWh", color: "Cosmic Black",
+    vin: "MEXATHDEMO0002", chassis: "CHD10002", engineNo: null, motorNo: "MTD10002", status: "in_stock",
+    branch: BR2, odometer: "1,120 km", mfgMonth: "Jul 2026", priceLakh: 1.62, blockedFor: null },
+  { id: "D3", category: "demo", model: "Konarc", variant: "S 125 km", color: "Quartz White with Blue",
+    vin: "MEXATHDEMO0003", chassis: "CHD10003", engineNo: null, motorNo: "MTD10003", status: "in_stock",
+    branch: BR1, odometer: "640 km", mfgMonth: "Sep 2026", priceLakh: 1.24, blockedFor: null },
+
+  { id: "P1", category: "used", model: "450X", variant: "2.9 kWh", color: "Still White",
+    vin: "MEXATHUSED0001", chassis: "CHU10001", engineNo: null, motorNo: "MTU10001", status: "in_stock",
+    branch: BR1, odometer: "11,800 km", mfgMonth: "2024", owners: 1, priceLakh: 1.09, blockedFor: null },
+  { id: "P2", category: "used", model: "Rizta", variant: "S 2.9 kWh", color: "Deccan Grey",
+    vin: "MEXATHUSED0002", chassis: "CHU10002", engineNo: null, motorNo: "MTU10002", status: "in_stock",
+    branch: BR2, odometer: "6,400 km", mfgMonth: "2025", owners: 1, priceLakh: 1.14, blockedFor: null },
+  { id: "P3", category: "used", model: "450S", variant: "2.9 kWh", color: "Space Grey",
+    vin: "MEXATHUSED0003", chassis: "CHU10003", engineNo: null, motorNo: "MTU10003", status: "in_stock",
+    branch: BR2, odometer: "14,700 km", mfgMonth: "2024", owners: 2, priceLakh: 0.96, blockedFor: null },
+].map(u => ({ ...u, ev: atherEvSpec(u.model, u.variant) }));
+const DEMO_USED_UNITS = IS_ATHER ? AT_DEMO_USED_UNITS : IS_HYUNDAI ? [
   { id: "D1", category: "demo", model: "Creta", variant: "SX Premium IVT Petrol", color: "Atlas White",
     vin: "MALCDEMO00001", chassis: "CHD10001", engineNo: "END10001", status: "in_stock",
     branch: BR1, odometer: "4,120 km", mfgMonth: "Jun 2026", priceLakh: 18.4, ev: null, blockedFor: null },
@@ -9349,7 +9472,7 @@ function UnitRow({ unit, onBlock, onRelease, onArrived }) {
               ["Manufactured", unit.mfgMonth],
               ["Location", unit.branch],
               unit.daysInStock != null ? ["In stock", `${unit.daysInStock} days`] : null,
-              unit.priceLakh ? [hy("On-road (TG)", "On-road (MH)"), `₹${unit.priceLakh} L`] : null,
+              unit.priceLakh ? [hy("On-road (TG)", "On-road (MH)", "On-road (KA)"), `₹${unit.priceLakh} L`] : null,
             ].filter(Boolean).map(([k, v]) => (
               <div key={k} style={{ display: "flex", gap: 8, marginBottom: 4 }}>
                 <span style={{ fontFamily: F, fontSize: 10.5, color: C.faint, width: 92, flexShrink: 0 }}>{k}</span>
@@ -9550,7 +9673,96 @@ const HY_USED_STOCK = [
     docs: { rc: true, insurance: false, noc: false, service: false, duplicate: true }, insuranceTill: "Expired", photos: 14,
     highlights: ["Priced to move"], blockedFor: null },
 ];
-const USED_STOCK = IS_HYUNDAI ? HY_USED_STOCK : [
+// Ather: demo scooters (3 per Ather Space, as in the shared inventory) and used stock — Ather trade-ins
+// and the petrol scooters taken in exchange. KA-03 = Indiranagar RTO, KA-01 = Koramangala RTO.
+const AT_DOCS_OK = { rc: true, insurance: true, noc: true, service: true, duplicate: true };
+const atEv = (model, variant, warranty) => ({ ...atherEvSpec(model, variant), ...(warranty ? { batteryWarranty: warranty } : {}) });
+const AT_USED_STOCK = [
+  { id: "D1", kind: "demo", brand: "Ather", model: "Rizta", variant: "Z 3.7 kWh", year: 2026, color: "Pangong Blue",
+    vin: "MEXATHDEMO0001", chassis: "CHD10001", engineNo: null, motorNo: "MTD10001",
+    regNo: "KA03 AT 0011", regCity: "Bengaluru", odometer: 1650, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR1,
+    cost: { purchase: 152000, refurb: 1000 }, ask: 159000, floor: 154500, daysInStock: 41, enquiries: 4, testDrives: 11, readiness: "retail_ready",
+    inspection: { engine: 5, ac: 5, steering: 5, exterior: 4.5, interior: 4.5 }, defects: ["Light wear on the seat from test rides"],
+    docs: AT_DOCS_OK, insuranceTill: "Jan 2028", photos: 24, highlights: ["Dealership demo", "Battery health 99%", "AtherStack Pro active", "Non-accidental"],
+    ev: atEv("Rizta", "Z 3.7 kWh", "5 yrs / 60,000 km (AtherStack Pro)"), blockedFor: null },
+  { id: "D2", kind: "demo", brand: "Ather", model: "450X", variant: "3.7 kWh", year: 2026, color: "Cosmic Black",
+    vin: "MEXATHDEMO0002", chassis: "CHD10002", engineNo: null, motorNo: "MTD10002",
+    regNo: "KA01 AT 0022", regCity: "Bengaluru", odometer: 1120, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR2,
+    cost: { purchase: 155000, refurb: 800 }, ask: 162000, floor: 157500, daysInStock: 27, enquiries: 7, testDrives: 14, readiness: "retail_ready",
+    inspection: { engine: 5, ac: 5, steering: 5, exterior: 5, interior: 5 }, defects: [],
+    docs: AT_DOCS_OK, insuranceTill: "Feb 2028", photos: 26, highlights: ["Dealership demo", "Battery health 98%", "Eight70 battery warranty", "Non-accidental"],
+    ev: atEv("450X", "3.7 kWh", "8 yrs / 80,000 km (Eight70)"), blockedFor: null },
+  { id: "D3", kind: "demo", brand: "Ather", model: "Konarc", variant: "S 125 km", year: 2026, color: "Quartz White with Blue",
+    vin: "MEXATHDEMO0003", chassis: "CHD10003", engineNo: null, motorNo: "MTD10003",
+    regNo: "KA03 AT 0033", regCity: "Bengaluru", odometer: 640, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR1,
+    cost: { purchase: 118000, refurb: 0 }, ask: 124000, floor: 120500, daysInStock: 12, enquiries: 9, testDrives: 16, readiness: "retail_ready",
+    inspection: { engine: 5, ac: 5, steering: 5, exterior: 5, interior: 5 }, defects: [],
+    docs: AT_DOCS_OK, insuranceTill: "Sep 2028", photos: 22, highlights: ["New model — launched Aug 2026", "Dealership demo", "Nearly new", "Non-accidental"],
+    ev: atEv("Konarc", "S 125 km"), blockedFor: null },
+  { id: "D4", kind: "demo", brand: "Ather", model: "Rizta", variant: "S 2.9 kWh", year: 2026, color: "Siachen White",
+    vin: "MEXATHDEMO0004", chassis: "CHD10004", engineNo: null, motorNo: "MTD10004",
+    regNo: "KA01 AT 5106", regCity: "Bengaluru", odometer: 2300, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR2,
+    cost: { purchase: 118000, refurb: 600 }, ask: 125000, floor: 121000, daysInStock: 58, enquiries: 3, testDrives: 8, readiness: "retail_ready",
+    inspection: { engine: 5, ac: 5, steering: 5, exterior: 4.5, interior: 5 }, defects: ["Small scuff on the floorboard edge"],
+    docs: AT_DOCS_OK, insuranceTill: "Mar 2028", photos: 22, highlights: ["Dealership demo", "Battery health 99%", "Under warranty", "Non-accidental"],
+    ev: atEv("Rizta", "S 2.9 kWh"), blockedFor: null },
+  { id: "D5", kind: "demo", brand: "Ather", model: "450 Apex", variant: "3.7 kWh", year: 2026, color: "Indium Blue",
+    vin: "MEXATHDEMO0005", chassis: "CHD10005", engineNo: null, motorNo: "MTD10005",
+    regNo: "KA01 AT 2287", regCity: "Bengaluru", odometer: 900, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR2,
+    cost: { purchase: 184000, refurb: 0 }, ask: 192000, floor: 187000, daysInStock: 33, enquiries: 5, testDrives: 6, readiness: "retail_ready",
+    inspection: { engine: 5, ac: 5, steering: 5, exterior: 5, interior: 5 }, defects: [],
+    docs: AT_DOCS_OK, insuranceTill: "May 2028", photos: 24, highlights: ["Dealership demo", "AtherStack Pro included", "Under warranty", "Non-accidental"],
+    ev: atEv("450 Apex", "3.7 kWh"), blockedFor: null },
+  { id: "D6", kind: "demo", brand: "Ather", model: "450S", variant: "2.9 kWh", year: 2025, color: "Space Grey",
+    vin: "MEXATHDEMO0006", chassis: "CHD10006", engineNo: null, motorNo: "MTD10006",
+    regNo: "KA03 AT 6612", regCity: "Bengaluru", odometer: 3400, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR1,
+    cost: { purchase: 121000, refurb: 2200 }, ask: 128000, floor: 124500, daysInStock: 88, enquiries: 2, testDrives: 9, readiness: "retail_ready",
+    inspection: { engine: 4.5, ac: 5, steering: 4.5, exterior: 4, interior: 4 }, defects: ["Minor scuff on the front apron", "Mirror stem scratched"],
+    docs: AT_DOCS_OK, insuranceTill: "Jun 2027", photos: 19, highlights: ["Dealership demo", "Full service history", "Under warranty"],
+    ev: atEv("450S", "2.9 kWh"), blockedFor: null },
+  { id: "P1", kind: "used", brand: "Ather", model: "450X", variant: "2.9 kWh", year: 2024, color: "Still White",
+    vin: "MEXATHUSED0001", chassis: "CHU10001", engineNo: null, motorNo: "MTU10001",
+    regNo: "KA03 HU 4471", regCity: "Bengaluru", odometer: 11800, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR1,
+    cost: { purchase: 92000, refurb: 3500 }, ask: 109000, floor: 103000, daysInStock: 18, enquiries: 6, testDrives: 2, readiness: "retail_ready",
+    inspection: { engine: 4.5, ac: 4.5, steering: 4, exterior: 4, interior: 4.5 }, defects: ["Minor scuff on the rear grab rail", "Front tyre at ~50% tread"],
+    docs: AT_DOCS_OK, insuranceTill: "Mar 2027", photos: 21, highlights: ["Single owner", "Battery health 94%", "Pro Pack battery warranty till 2029", "Non-accidental"],
+    ev: atEv("450X", "2.9 kWh", "5 yrs / 60,000 km (Pro Pack, till 2029)"), blockedFor: null },
+  { id: "P2", kind: "used", brand: "Honda", model: "Activa 6G", variant: "DLX", year: 2021, color: "Pearl Precious White",
+    vin: "ME4JF91USED0002", chassis: "CHU10002", engineNo: "JF91E-0010002",
+    regNo: "KA01 HK 9902", regCity: "Bengaluru", odometer: 21700, fuel: "Petrol", transmission: "Automatic (CVT)", owners: 2, branch: BR2,
+    cost: { purchase: 42000, refurb: 3800 }, ask: 54000, floor: 50000, daysInStock: 63, enquiries: 2, testDrives: 0, readiness: "retail_ready",
+    inspection: { engine: 4, ac: 3.5, steering: 4, exterior: 3.5, interior: 4 }, defects: ["12V battery weak — replaced, monitor", "Side panel scratch, left", "Rear tyre due for replacement"],
+    docs: { rc: true, insurance: true, noc: true, service: false, duplicate: false }, insuranceTill: "Nov 2026", photos: 18,
+    highlights: ["Exchange intake", "Accident-free", "New 12V battery"], blockedFor: null },
+  { id: "P3", kind: "used", brand: "Ather", model: "Rizta", variant: "S 2.9 kWh", year: 2025, color: "Deccan Grey",
+    vin: "MEXATHUSED0003", chassis: "CHU10003", engineNo: null, motorNo: "MTU10003",
+    regNo: "KA01 HU 1188", regCity: "Bengaluru", odometer: 6400, fuel: "Electric", transmission: "Automatic", owners: 1, branch: BR1,
+    cost: { purchase: 98000, refurb: 1800 }, ask: 114000, floor: 108000, daysInStock: 6, enquiries: 9, testDrives: 4, readiness: "photos",
+    inspection: { engine: 5, ac: 5, steering: 4.5, exterior: 4.5, interior: 5 }, defects: [],
+    docs: AT_DOCS_OK, insuranceTill: "Aug 2027", photos: 6, highlights: ["Single owner", "Eight70 battery warranty till 2033", "Full service history", "Non-accidental"],
+    ev: atEv("Rizta", "S 2.9 kWh", "8 yrs / 80,000 km (Eight70, till 2033)"), blockedFor: null },
+  { id: "P5", kind: "used", brand: "TVS", model: "Jupiter", variant: "ZX", year: 2020, color: "Titanium Grey",
+    vin: "MD626USED00005", chassis: "CHU10005", engineNo: "ENU10005",
+    regNo: "KA03 JK 5521", regCity: "Bengaluru", odometer: 28300, fuel: "Petrol", transmission: "Automatic (CVT)", owners: 1, branch: BR2,
+    cost: { purchase: 32000, refurb: 2900 }, ask: 41000, floor: 38000, daysInStock: 31, enquiries: 3, testDrives: 1, readiness: "retail_ready",
+    inspection: { engine: 4, ac: 4.5, steering: 4, exterior: 4, interior: 4 }, defects: ["Front apron repainted"],
+    docs: AT_DOCS_OK, insuranceTill: "Sep 2026", photos: 17, highlights: ["Single owner", "Exchange intake", "Full service history"], blockedFor: null },
+  { id: "P6", kind: "used", brand: "Suzuki", model: "Access 125", variant: "Special Edition", year: 2022, color: "Metallic Matte Black",
+    vin: "MB8DPUSED00006", chassis: "CHU10006", engineNo: "ENU10006",
+    regNo: "KA03 LM 7734", regCity: "Bengaluru", odometer: 15900, fuel: "Petrol", transmission: "Automatic (CVT)", owners: 1, branch: BR1,
+    cost: { purchase: 45000, refurb: 2400 }, ask: 57000, floor: 53000, daysInStock: 12, enquiries: 5, testDrives: 2, readiness: "photos",
+    inspection: { engine: 4.5, ac: 4, steering: 4, exterior: 4, interior: 4.5 }, defects: ["Front alloy scuffed"],
+    docs: { rc: true, insurance: true, noc: true, service: false, duplicate: true }, insuranceTill: "Dec 2026", photos: 9,
+    highlights: ["Single owner", "Exchange intake", "Front disc brake"], blockedFor: null },
+  { id: "P4", kind: "used", brand: "Honda", model: "Dio", variant: "DLX", year: 2018, color: "Sports Red",
+    vin: "ME4JF39USED0004", chassis: "CHU10004", engineNo: "ENU10004",
+    regNo: "TN09 BX 3390", regCity: "Chennai", odometer: 46800, fuel: "Petrol", transmission: "Automatic (CVT)", owners: 2, branch: BR2,
+    cost: { purchase: 24000, refurb: 5100 }, ask: 34000, floor: 31000, daysInStock: 104, enquiries: 1, testDrives: 0, readiness: "docs_pending",
+    inspection: { engine: 3.5, ac: 4, steering: 3, exterior: 3, interior: 3.5 }, defects: ["Drive belt nearing replacement", "Side panels repainted", "Front fork seal weeping", "Other-state registration — NOC pending"],
+    docs: { rc: true, insurance: false, noc: false, service: false, duplicate: true }, insuranceTill: "Expired", photos: 14,
+    highlights: ["Priced to move"], blockedFor: null },
+];
+const USED_STOCK = IS_ATHER ? AT_USED_STOCK : IS_HYUNDAI ? HY_USED_STOCK : [
   {
     id: "D1", kind: "demo", brand: "River",
     model: "Indie", variant: "750W", year: 2026, color: "Monsoon Blue",
@@ -10365,7 +10577,22 @@ function InventoryScreen({ leads, showToast, onUpdateLead, currentUser, canAlloc
   const [openVariant, setOpenVariant] = useState(null);
   const [openColor, setOpenColor] = useState(null);
   const [blockingUnit, setBlockingUnit] = useState(null);
-  const [waitlist, setWaitlist] = useState(IS_HYUNDAI ? [
+  const [waitlist, setWaitlist] = useState(IS_ATHER ? [
+    // Ather: every Rizta Z 2.9 kWh Deccan Grey is held (SEEDED_HOLD_COMBOS) — nothing free.
+    { id: "w1", model: "Rizta", variant: "Z 2.9 kWh", color: "Deccan Grey",
+      leadId: 3, name: "Ajay Pillai", phone: "+91 9000000003",
+      by: "Divya Pillai", at: d(-9), status: "waiting" },
+    { id: "w2", model: "Rizta", variant: "Z 2.9 kWh", color: "Deccan Grey",
+      leadId: 5, name: "Sunita Gupta", phone: "+91 9000000005",
+      by: "Rahul Kumar", at: d(-4), status: "waiting" },
+    // 450X 3.7 kWh Space Grey — all held, one more in transit to Indiranagar (SEEDED_TRANSIT).
+    { id: "w3", model: "450X", variant: "3.7 kWh", color: "Space Grey",
+      leadId: 4, name: "Meena Rao", phone: "+91 9000000004",
+      by: "Rahul Kumar", at: d(-6), status: "waiting" },
+    { id: "w4", model: "450X", variant: "3.7 kWh", color: "Space Grey",
+      leadId: 6, name: "Rahul Mehta", phone: "+91 9000000001",
+      by: "Rahul Kumar", at: d(-2), status: "waiting" },
+  ] : IS_HYUNDAI ? [
     // Hyundai: every Venue HX10 Dragon Red is held (SEEDED_HOLD_COMBOS) — nothing free.
     { id: "w1", model: "Venue", variant: "HX10", color: "Dragon Red",
       leadId: 3, name: "Ajay Pillai", phone: "+91 9000000003",
@@ -10741,7 +10968,7 @@ function InventoryScreen({ leads, showToast, onUpdateLead, currentUser, canAlloc
               background: "none", border: "none", cursor: "pointer", textAlign: "left",
             }}>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontFamily: F, fontSize: 13.5, fontWeight: 800, color: C.ink }}>{model}</span>
+                <span style={{ display: "block", fontFamily: F, fontSize: 13.5, fontWeight: 800, color: C.ink }}>{model}{isNewModel(model) && <NewTag />}</span>
                 <span style={{ display: "block", fontFamily: F, fontSize: 10.5, color: C.faint, marginTop: 1 }}>
                   {variants.length} variant{variants.length > 1 ? "s" : ""} · {mUnits.filter(u => u.status === "in_stock").length} on hand{mUnits.some(u => u.status === "in_transit") ? ` · ${mUnits.filter(u => u.status === "in_transit").length} in transit` : ""}
                 </span>
@@ -10754,7 +10981,8 @@ function InventoryScreen({ leads, showToast, onUpdateLead, currentUser, canAlloc
               <div style={{ padding: "0 14px 10px" }}>
                 <div style={{ fontFamily: F, fontSize: 10.5, color: C.faint, lineHeight: 1.4, padding: "0 0 8px" }}>
                   {hy("Stock is held by variant and colour across both showrooms. Extended warranty, Shield of Trust and accessories are added at booking.",
-                    "Stock is held by charger. River Care Plus Two / Plus Five is added at booking — every plan draws on the same 750W or 480W scooters below.")}
+                    "Stock is held by charger. River Care Plus Two / Plus Five is added at booking — every plan draws on the same 750W or 480W scooters below.",
+                    "Stock is held by variant and colour across both Ather Spaces. AtherStack Pro, Eight70 and accessories are added at booking.")}
                 </div>
                 {variants.map(variant => {
                   const vUnits = mUnits.filter(u => u.variant === variant);
@@ -11177,7 +11405,16 @@ const HY_OBJECTIONS = {
     avoid: "Don't keep selling to someone who can't say yes. Get the group in front of the car.",
   },
 };
-const OBJECTIONS = IS_HYUNDAI ? RIVER_OBJECTIONS.map(o => ({ ...o, ...HY_OBJECTIONS[o.id] })) : RIVER_OBJECTIONS;
+// Ather wording for the product objections (same ids, same order).
+const AT_OBJECTIONS = {
+  price: { say: "I understand. Can I ask what figure you're comparing it against? Sometimes it's ex-showroom on one side and on-road with AtherStack Pro on the other, which makes a ₹15–20 thousand difference on paper that isn't really there. And the PM E-DRIVE subsidy is already in our price." },
+  competitor: {
+    trigger: "I'm also looking at the TVS iQube / Bajaj Chetak",
+    say: "That's a fair shortlist, they're good scooters. The two things owners tell us matter after a couple of years are charging on the go and how the scooter keeps improving with updates — can I show you the Ather Grid map near you and what AtherStack Pro adds?",
+  },
+};
+const OBJECTIONS = IS_HYUNDAI ? RIVER_OBJECTIONS.map(o => ({ ...o, ...HY_OBJECTIONS[o.id] }))
+  : IS_ATHER ? RIVER_OBJECTIONS.map(o => ({ ...o, ...AT_OBJECTIONS[o.id] })) : RIVER_OBJECTIONS;
 
 const CALL_OPENERS = [
   { label: "New enquiry", text: `Good morning, am I speaking with {name}? This is {me} from ${DEALER}. You'd enquired about the {model} — is this a good time to talk for two minutes?` },
@@ -11228,7 +11465,51 @@ const HY_COMPARISONS = [
   },
 ];
 
-const COMPARISONS = IS_HYUNDAI ? HY_COMPARISONS : [
+// Ather battle cards. Figures are Ather's published / IDC claims (see src/oem/atherCatalogue.js);
+// competitor columns are kept qualitative on purpose — quote the rival's brochure, never a guess.
+const AT_COMPARISONS = [
+  {
+    ours: "Rizta", theirs: "TVS iQube", segment: "Family electric scooter",
+    headline: "iQube has the bigger service footprint. Rizta wins on seat, storage and the safety tech a family actually uses.",
+    points: [
+      { us: "Biggest seat in the segment; 34 L under-seat + 22 L frunk", them: "Smaller combined storage", note: "Ask what they carry daily — groceries, two helmets, a school bag" },
+      { us: "Skid control, fall-safe and theft / tow alerts (AtherStack Pro)", them: "Fewer safety features as standard", note: "Show it in the Ather app on the test ride, don't list it" },
+      { us: "Up to 159 km IDC on the 3.7 kWh; Ather Grid fast charging", them: "Comparable range, smaller fast-charging network", note: "Quote the real-world figure, never only the IDC claim" },
+    ],
+    watchOut: "If workshop count is their main criterion, be honest — TVS has more. Pivot to Eight70 (8-year battery warranty) and home charging, which is where most owners actually charge.",
+  },
+  {
+    ours: "Rizta", theirs: "Bajaj Chetak", segment: "Family electric scooter",
+    headline: "Chetak sells on its metal body and the Bajaj name. Rizta sells on comfort, storage and software.",
+    points: [
+      { us: "56 L total storage with the frunk", them: "Less storage overall", note: "The single strongest Rizta talking point" },
+      { us: "7\" touchscreen with Google Maps on the Rizta Z", them: "Smaller display on most variants", note: "Let them try navigation on the test ride" },
+      { us: "Over-the-air updates that add features after purchase", them: "Fewer post-purchase updates", note: "Owners notice this in the first year" },
+    ],
+    watchOut: "Chetak's metal body and brand trust are real. If budget is the constraint, compare on-road prices like for like — or show the Rizta S 2.9 kWh instead of losing the customer entirely.",
+  },
+  {
+    ours: "450X", theirs: "Ola S1 Pro", segment: "Performance electric scooter",
+    headline: "Ola wins on headline price and spec sheet. 450X wins on handling, build and a service experience owners trust.",
+    points: [
+      { us: "Sharp handling and Magic Twist regen braking", them: "Softer, less precise chassis", note: "Best demonstrated on a test ride over a flyover, not described" },
+      { us: "Ather Grid fast charging and a dealer-led Ather Space for service", them: "Mixed after-sales experiences", note: "Don't run them down — just explain how our service works" },
+      { us: "Up to 161 km IDC on the 3.7 kWh, Google Maps on the dash", them: "Bigger battery options", note: "Ask how far they actually ride in a day" },
+    ],
+    watchOut: "Don't compete on top speed or the feature list — you'll lose. Move the conversation to how it rides and who services it.",
+  },
+  {
+    ours: "Konarc", theirs: "Hero Vida VX2", segment: "Entry electric scooter",
+    headline: "Both chase first-time EV buyers on price. Konarc brings Ather software and the Ather Grid from ₹99,999.",
+    points: [
+      { us: "New EL platform, three ranges: 100 / 125 / 161 km IDC", them: "Battery-subscription pricing on the base price", note: "Compare the outright on-road price, not the BaaS headline" },
+      { us: "Ather app, OTA updates and Ather Grid access", them: "Smaller fast-charging network", note: "Open the Ather Grid map for their area" },
+      { us: "Same Ather Space service as the Rizta and 450", them: "Service through Hero dealers", note: "Matters to buyers who already know an Ather owner" },
+    ],
+    watchOut: "Konarc is brand new (deliveries from Sep 2026) — be honest that long-term owner reviews aren't out yet, and offer a test ride on the demo unit.",
+  },
+];
+const COMPARISONS = IS_HYUNDAI ? HY_COMPARISONS : IS_ATHER ? AT_COMPARISONS : [
   {
     ours: "Indie", theirs: "Ather Rizta", segment: "Family electric scooter",
     headline: "Rizta wins on brand familiarity. Indie wins on everything a family actually loads onto it.",
@@ -11573,11 +11854,14 @@ const FUNNEL_STAGES = [
 ];
 
 const PORTAL = hy("CarDekho", "BikeDekho");   // the big listings portal for this OEM's buyers
-const HIST_SOURCES = ["Website", PORTAL, "Referral", "Walk-in", "Facebook Ad", "OLX", "Justdial"];
+const HIST_SOURCES = IS_ATHER ? ["Ather website", PORTAL, "Referral", "Walk-in", "Facebook Ad", "Ather app", "Justdial"]
+  : ["Website", PORTAL, "Referral", "Walk-in", "Facebook Ad", "OLX", "Justdial"];
 // River: one model, so the "model" slice is by Indie variant (charger × River Care plan).
 // Hyundai: by model.
 const HIST_MODELS  = hy(["Creta", "Venue", "Exter", "Grand i10 Nios", "i20", "Verna", "Alcazar", "Aura"],
-  ["Indie 750W", "Indie 750W + Plus Two", "Indie 750W + Plus Five", "Indie 480W", "Indie 480W + Plus Two", "Indie 480W + Plus Five"]);
+  ["Indie 750W", "Indie 750W + Plus Two", "Indie 750W + Plus Five", "Indie 480W", "Indie 480W + Plus Two", "Indie 480W + Plus Five"],
+  // Ather: by model, repeated roughly in proportion to the sales mix (Rizta most of the volume).
+  ["Rizta", "Rizta", "Rizta", "Rizta", "Konarc", "Konarc", "450X", "450X", "450S", "450 Apex"]);
 
 // Per-source conversion character — referrals close, portals leak early. Having sources
 // behave differently is what makes the source slice worth looking at.
@@ -11589,6 +11873,9 @@ const SOURCE_PROFILE = {
   "Facebook Ad": { contact: 0.61, opp: 0.24, visit: 0.13, book: 0.06, retail: 0.05 },
   "OLX":         { contact: 0.66, opp: 0.29, visit: 0.17, book: 0.08, retail: 0.06 },
   "Justdial":    { contact: 0.70, opp: 0.31, visit: 0.18, book: 0.09, retail: 0.07 },
+  // Ather only: test-ride bookings from the Ather website / app arrive with a slot already picked.
+  "Ather website": { contact: 0.90, opp: 0.56, visit: 0.44, book: 0.24, retail: 0.20 },
+  "Ather app":     { contact: 0.91, opp: 0.58, visit: 0.46, book: 0.26, retail: 0.22 },
 };
 
 function buildHistory(seed = 11) {
