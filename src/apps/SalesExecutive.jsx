@@ -33,6 +33,8 @@ const VEH_EMOJI = IS_HYUNDAI ? "🚗" : "🛵";
 // The two showrooms this login works (ids L014 / L015 in both OEMs).
 const [BR_A, BR_B] = Object.keys(PUNE_STORES);  // River: Aundh, Shivaji Nagar · Hyundai: Kondapur, Banjara Hills
 const CITY = IS_HYUNDAI ? "Hyderabad" : IS_ATHER ? OEM.hq : "Pune";
+// Where an in-store test ride happens: Ather calls its stores "Ather Space".
+const SHOWROOM_LABEL = IS_ATHER ? "Ather Space" : "Showroom";
 // Several models in the catalogue (Hyundai, Ather): leads / stock / holds carry model + variant + colour.
 const IS_MM = IS_MULTI_MODEL;
 const PLAN_NOUN = IS_HYUNDAI ? "extended warranty" : IS_ATHER ? "Eight70 / extended warranty" : "River Care plan";   // the protection product sold at booking
@@ -296,7 +298,7 @@ function parseCallTranscript(text, lead) {
     out.outcome = "test_drive";
     out.confidence.push(["Outcome", `Wants ${TEST_TITLE}`]);
     out.testDrive.mode = has("at home", "his place", "her place", "their location") ? "location" : "showroom";
-    out.confidence.push(["Location", out.testDrive.mode === "location" ? "Customer's Location" : "Showroom"]);
+    out.confidence.push(["Location", out.testDrive.mode === "location" ? "Customer's Location" : SHOWROOM_LABEL]);
     const dayMap = { saturday: 6, sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5 };
     for (const [name, dow] of Object.entries(dayMap)) {
       if (t.includes(name)) {
@@ -543,7 +545,7 @@ const CALL_WINDOWS = [
   { key: "evening", label: "Evening" },
 ];
 const TEST_DRIVE_MODES = [
-  { key: "showroom", label: "Showroom", icon: Store },
+  { key: "showroom", label: SHOWROOM_LABEL, icon: Store },
   { key: "location", label: "Customer's Location", icon: MapPin },
 ];
 const TEST_DRIVE_RESPONSES = [
@@ -888,7 +890,8 @@ const DOCUMENT_ITEMS = [
 function defaultDocuments() { return Object.fromEntries(DOCUMENT_ITEMS.map(d => [d.key, { done: false, via: null }])); }
 
 /* ============================== MOCK LEADS ============================== */
-const today = new Date("2026-07-03");
+// Ather demo is anchored in November so nothing predates the Konarc launch (29 Aug 2026).
+const today = new Date(IS_ATHER ? "2026-11-19" : "2026-07-03");
 const d = (offset) => {
   const dt = new Date(today);
   dt.setDate(dt.getDate() + offset);
@@ -5206,7 +5209,7 @@ function TestDriveQueueRow({ lead, onOpen, onCall, onWhatsApp }) {
     }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
         <span style={{ fontFamily: F, fontWeight: 700, fontSize: 13.5, color: C.ink }}>{lead.name}</span>
-        <Badge color={C.purple} soft={C.purpleSoft}>{td.mode === "location" ? "Customer's Location" : "Showroom"}</Badge>
+        <Badge color={C.purple} soft={C.purpleSoft}>{td.mode === "location" ? "Customer's Location" : SHOWROOM_LABEL}</Badge>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
         <span style={{ fontFamily: F, fontSize: 11.5, color: C.sub }}>{lead.model} · {lead.variant}</span>
@@ -7347,7 +7350,7 @@ function LeadDetail({ lead, currentId, voiceFirst = true, onDone, onUpdateCommPr
             <div>
               <div style={{ fontFamily: F, fontWeight: 700, fontSize: 12.5, color: C.ink }}>{TEST_TITLE} Scheduled</div>
               <div style={{ fontFamily: F, fontSize: 11.5, color: C.sub, marginTop: 2 }}>
-                {lead.testDrive.mode === "location" ? "Customer's Location" : "Showroom"} · {fmt(lead.testDrive.date)} at {fmtTime(lead.testDrive.time)}
+                {lead.testDrive.mode === "location" ? "Customer's Location" : SHOWROOM_LABEL} · {fmt(lead.testDrive.date)} at {fmtTime(lead.testDrive.time)}
               </div>
             </div>
             <VehicleIcon size={17} color={C.purple} />
@@ -10310,7 +10313,9 @@ function QuickQuoteSheet({ onClose, onConvert }) {
   const models = [...new Set(INVENTORY.map(v => v.model))];
   const variantsForModel = INVENTORY.filter(v => v.model === form.model);
   const canGenerate = !!(form.phone.trim() && form.model && form.variant);
-  const discountVal = Math.max(0, parseFloat(form.discount) || 0);
+  // Ather (scooters): the discount is typed in rupees; it is kept in lakh like the other OEMs.
+  const discountVal = Math.max(0, parseFloat(form.discount) || 0) / (IS_ATHER ? 100000 : 1);
+  const priceText = (lakh) => IS_ATHER ? formatINR(lakh * 100000) : `₹${lakh.toFixed(2)} L`;
   const finalPrice = result ? Math.max(0.01, result.priceLakh - discountVal) : null;
 
   const handleVoice = () => {
@@ -10338,7 +10343,7 @@ function QuickQuoteSheet({ onClose, onConvert }) {
             {variantsForModel.map(v => <option key={v.id} value={v.variant}>{v.variant}</option>)}
           </select>
         )}
-        <input type="number" min="0" step={IS_HYUNDAI ? 0.05 : 0.01} placeholder={IS_HYUNDAI ? "Discount, ₹ L (optional, e.g. 0.25)" : "Discount, ₹ L (optional, e.g. 0.03)"} value={form.discount}
+        <input type="number" min="0" step={IS_HYUNDAI ? 0.05 : IS_ATHER ? 500 : 0.01} placeholder={IS_HYUNDAI ? "Discount, ₹ L (optional, e.g. 0.25)" : IS_ATHER ? "Discount, ₹ (optional, e.g. 2000)" : "Discount, ₹ L (optional, e.g. 0.03)"} value={form.discount}
           onChange={e => setForm(f => ({ ...f, discount: e.target.value }))} style={{ ...formInputStyle, width: "100%" }} />
       </div>
       <button disabled={!canGenerate} onClick={() => setResult(INVENTORY.find(v => v.model === form.model && v.variant === form.variant) || null)}
@@ -10352,10 +10357,10 @@ function QuickQuoteSheet({ onClose, onConvert }) {
           {discountVal > 0 ? (
             <>
               <div style={{ fontFamily: F, fontSize: 13, color: C.faint, textDecoration: "line-through", marginTop: 4 }}>
-                ₹{result.priceLakh.toFixed(2)} L
+                {priceText(result.priceLakh)}
               </div>
               <div style={{ fontFamily: F, fontWeight: 800, fontSize: 22, color: C.darkGreen }}>
-                ₹{finalPrice.toFixed(2)} L
+                {priceText(finalPrice)}
               </div>
               <div style={{ fontFamily: F, fontSize: 11, color: C.green, fontWeight: 700, marginTop: 2 }}>
                 Discount applied: ₹{formatINR(discountVal * 100000).slice(1)}
@@ -10363,7 +10368,7 @@ function QuickQuoteSheet({ onClose, onConvert }) {
             </>
           ) : (
             <div style={{ fontFamily: F, fontWeight: 800, fontSize: 22, color: C.ink, marginTop: 4 }}>
-              ₹{result.priceLakh.toFixed(2)} L
+              {priceText(result.priceLakh)}
             </div>
           )}
           <div style={{ fontFamily: F, fontSize: 11.5, color: C.sub, marginTop: 3 }}>

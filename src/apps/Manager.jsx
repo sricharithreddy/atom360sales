@@ -3400,7 +3400,7 @@ function atherPriceSheet(updated) {
   return OEM.models.map(m => ({ model: m.name, variants: m.variants.map(v => {
     const p = onRoadPrice(m.name, v.name), sub = (v.listPrice || v.exShowroom) - v.exShowroom, pk = softwarePackPrice(m.name, v.name);
     const note = [sub > 0 ? `−${rupee(sub)} ${OEM.subsidy.name}` : `no ${OEM.subsidy.name}`,
-      pk === 0 ? "Pro included" : pk ? `Pro +${rupee(pk)}` : null].filter(Boolean).join(" · ");
+      pk === 0 ? `${ATHER_PACK?.name || "Pro"} included` : pk ? `${ATHER_PACK?.name || "Pro"} +${rupee(pk)}` : null].filter(Boolean).join(" · ");
     return { name: v.name, exShowroom: p.exShowroom, rto: p.roadTax + p.registration, insurance: p.insurance, handling: 0, updated, note };
   }) }));
 }
@@ -3918,7 +3918,7 @@ function AdminRuleBuilder({ existing, blockedBy, onSave, onCancel }) {
 
   return (
     <div style={{ background: C.card, border: `1.5px solid ${C.primary}44`, borderRadius: 14, padding: 14, marginBottom: 12 }}>
-      <AdminField label="Showroom"><AdminShowroomPicker value={showroom} onChange={(s) => { setShowroom(s); setPeople([]); }} /></AdminField>
+      <AdminField label={O("Showroom", "Showroom", "Ather Space")}><AdminShowroomPicker value={showroom} onChange={(s) => { setShowroom(s); setPeople([]); }} /></AdminField>
       <AdminDivider />
       <AdminField label="Models">
         <AdminKeyMultiSelect label="models" keys={ADMIN_MODELS} values={models} onChange={setModels} />

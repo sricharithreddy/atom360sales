@@ -22,6 +22,8 @@ const BR2 = STORE_NAMES.L015;                      // "Shivaji Nagar" / "Banjara
 // Ather only: the AtherStack Pro pack and the Eight70 battery warranty, from src/oem/ather.js.
 const STACK_PRO = (OEM.softwarePacks || [])[0] || null;
 const EIGHT70 = OEM.protectionPlans.find(p => p.id === "eight70") || null;
+// Ather: the extended vehicle warranty (+2 yr), sold alongside Eight70 — same plan the Sales Executive quote offers.
+const EXT_VEHICLE_WARRANTY = OEM.protectionPlans.find(p => p.id === "ewv") || null;
 // A model flagged `isNew` in the catalogue (Ather: the Konarc, launched Aug 2026) gets a "New" tag
 // wherever a model list is shown. No River / Hyundai model carries the flag.
 const isNewModel = (name) => !!OEM.models.find(m => m.name === name)?.isNew;
@@ -179,6 +181,15 @@ const MODEL_VARIANTS = mm(
 const QUOTE_EX_SHOWROOM = mm(
   Object.fromEntries(OEM.models.flatMap(m => m.variants.map(v => [`${m.name} ${v.name}`, v.exShowroom]))),
   { "Indie 750W": 154799, "Indie 480W": 150799 });
+// Ather: list ex-showroom by "Model Variant" (before the PM E-DRIVE subsidy), so a quote shows the
+// list price and the subsidy as its own line — the same way the Sales Executive quote does.
+const QUOTE_LIST_PRICE = IS_ATHER
+  ? Object.fromEntries(OEM.models.flatMap(m => m.variants.map(v => [`${m.name} ${v.name}`, v.listPrice ?? v.exShowroom])))
+  : {};
+// Ather quote line labels, shared with the Sales Executive quote.
+const ATHER_INSURANCE_LABEL = "Insurance (1st yr comprehensive + 5 yr third-party)";
+const ATHER_RTO_LABEL = "RTO, Registration & HSRP (EV — no road tax)";
+const signedINR = (n) => n < 0 ? "\u2212" + formatINR(-n) : formatINR(n);
 const YET_TO_DECIDE = "Yet to decide";
 
 // Price range per model (lakh, on-road). The Indie's variants carry their own price from
@@ -409,7 +420,7 @@ const STAGE_FILTER_OPTIONS = [
   { key: "finance_active",  label: "Finance — Active" },
 ];
 const TEST_DRIVE_MODES = [
-  { key: "showroom", label: "Showroom",           Icon: Store },
+  { key: "showroom", label: IS_ATHER ? "Ather Space" : "Showroom", Icon: Store },
   { key: "location", label: "Customer's Location", Icon: MapPin },
 ];
 // Tomorrow's date, used when a call doesn't connect and the retry is scheduled for the next day.
@@ -1332,7 +1343,7 @@ function rtoFor(exShowroom, fuel) {
     const rate = fuel === "Electric" ? ps.evRoadTax : ps.roadTaxSlabs.find(([upTo]) => exShowroom <= upTo)[1];
     return Math.round(exShowroom * rate) + ps.registration;
   }
-function computeQuoteBreakup(exShowroom, discountRupees, accessoriesRupees, includeInsurance, includeWarranty, includeCare, fuel, careAmount = CARE_PACKAGE_AMOUNT) {
+function computeQuoteBreakup(exShowroom, discountRupees, accessoriesRupees, includeInsurance, includeWarranty, includeCare, fuel, careAmount = CARE_PACKAGE_AMOUNT, ewAmount = 0) {
     const rto = rtoFor(exShowroom, fuel);
     const insurance = includeInsurance ? insuranceFor(exShowroom) : 0;
     const warranty = includeWarranty ? EXTENDED_WARRANTY_AMOUNT : 0;
@@ -1340,10 +1351,11 @@ function computeQuoteBreakup(exShowroom, discountRupees, accessoriesRupees, incl
     const tcs = exShowroom > 1e6 ? Math.round(exShowroom * 0.01) : 0;
     const handling = 0;
     const accessories = accessoriesRupees || 0;
-    const subtotal = exShowroom + rto + insurance + warranty + care + tcs + handling + accessories;
+    const ew = ewAmount || 0;
+    const subtotal = exShowroom + rto + insurance + warranty + care + ew + tcs + handling + accessories;
     const discount = discountRupees || 0;
     const total = Math.max(1e4, subtotal - discount);
-    return { exShowroom, rto, insurance, warranty, care, tcs, handling, accessories, discount, subtotal, total };
+    return { exShowroom, rto, insurance, warranty, care, ...(ew ? { ew } : {}), tcs, handling, accessories, discount, subtotal, total };
   }
 
 function defaultPaymentDetails() {
@@ -6178,8 +6190,10 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
       : model && QUOTE_EX_SHOWROOM[model] !== void 0 ? model : variantOptions[0]);
     const [selectedAccessories, setSelectedAccessories] = useState([]);
     const [includeInsurance, setIncludeInsurance] = useState(true);
-    const [includeWarranty, setIncludeWarranty] = useState(true);
-    const [includeCare, setIncludeCare] = useState(true);
+    // Ather: AtherStack Pro, Eight70 and the extended warranty are opt-in — the customer adds them.
+    const [includeWarranty, setIncludeWarranty] = useState(!IS_ATHER);
+    const [includeCare, setIncludeCare] = useState(!IS_ATHER);
+    const [includeEw, setIncludeEw] = useState(false);
     const [discount, setDiscount] = useState("");
     const [note, setNote] = useState("");
     const exShowroomNum = QUOTE_EX_SHOWROOM[variant] || 0;
@@ -6191,7 +6205,13 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
     // Ather: AtherStack Pro is priced per variant and already included on the 450 Apex.
     const careAmount = careAmountFor(variant);
     const careIncluded = IS_ATHER && careAmount === 0;
-    const breakup = computeQuoteBreakup(exShowroomNum, parseInt(discount) || 0, accessoriesTotal, includeInsurance, includeWarranty, includeCare && !careIncluded, quoteFuel, careAmount);
+    const breakup = computeQuoteBreakup(exShowroomNum, parseInt(discount) || 0, accessoriesTotal, includeInsurance, includeWarranty, includeCare && !careIncluded, quoteFuel, careAmount,
+      IS_ATHER && includeEw && EXT_VEHICLE_WARRANTY ? EXT_VEHICLE_WARRANTY.price : 0);
+    // Ather: show the list price and the PM E-DRIVE subsidy as separate lines (the total is unchanged).
+    if (IS_ATHER) {
+      breakup.listPrice = QUOTE_LIST_PRICE[variant] ?? exShowroomNum;
+      breakup.subsidy = Math.max(0, breakup.listPrice - exShowroomNum);
+    }
     const toggleAccessory = (key) => setSelectedAccessories((s) => s.includes(key) ? s.filter((x) => x !== key) : [...s, key]);
     const discountOverLimit = (parseInt(discount) || 0) > DISCOUNT_LIMIT;
     const canSubmit = !!variant && !discountOverLimit;
@@ -6265,7 +6285,9 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
 }}>
       From the price list — not editable
     </div>
-    {[["Ex-Showroom Price", breakup.exShowroom], ["RTO (Registration)", breakup.rto], ...breakup.tcs > 0 ? [["TCS", breakup.tcs]] : [], ["Handling & Logistics", breakup.handling]].map(([label, amt]) => <div style={{
+    {(IS_ATHER
+      ? [["Ex-Showroom Price", breakup.listPrice], ...breakup.subsidy > 0 ? [[`${OEM.subsidy.name} Subsidy`, -breakup.subsidy]] : [], [ATHER_RTO_LABEL, breakup.rto]]
+      : [["Ex-Showroom Price", breakup.exShowroom], ["RTO (Registration)", breakup.rto], ...breakup.tcs > 0 ? [["TCS", breakup.tcs]] : [], ["Handling & Logistics", breakup.handling]]).map(([label, amt]) => <div style={{
   display: "flex",
   justifyContent: "space-between",
   padding: "3px 0"
@@ -6283,7 +6305,7 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
   color: C.ink,
   fontWeight: 600
 }}>
-    {formatINR(amt)}
+    {IS_ATHER ? signedINR(amt) : formatINR(amt)}
   </span>
 </div>)}
   </div>
@@ -6294,7 +6316,7 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
   fontWeight: 600,
   marginBottom: 6
 }}>
-    Included by default — untick if the customer doesn't want it
+    {IS_ATHER ? "Insurance is included — tick the add-ons the customer wants" : "Included by default — untick if the customer doesn't want it"}
   </div>
   <div style={{
   background: C.card,
@@ -6306,7 +6328,7 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
     {[{
   checked: includeInsurance,
   onToggle: () => setIncludeInsurance(v => !v),
-  label: "Insurance + RSA (1st year)",
+  label: IS_ATHER ? ATHER_INSURANCE_LABEL : "Insurance + RSA (1st year)",
   amount: breakup.insurance || insuranceFor(exShowroomNum),
   hint: "Untick for non-dealer insurance"
 }, {
@@ -6321,7 +6343,13 @@ function QuoteForm({ model, leadVariant, onSave, onCancel }) {
   label: careIncluded ? "AtherStack Pro — included on this variant" : CARE_PACKAGE_LABEL,
   amount: careAmount,
   hint: null
-}].map((item, i) => <button onClick={item.onToggle} style={{
+}, ...(IS_ATHER && EXT_VEHICLE_WARRANTY ? [{
+  checked: includeEw,
+  onToggle: () => setIncludeEw(v => !v),
+  label: `${EXT_VEHICLE_WARRANTY.label} — ${EXT_VEHICLE_WARRANTY.desc.replace(/^Vehicle warranty to /, "to ")}`,
+  amount: EXT_VEHICLE_WARRANTY.price,
+  hint: null
+}] : [])].map((item, i) => <button onClick={item.onToggle} style={{
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
@@ -8460,13 +8488,21 @@ function QuoteShareScreen({ lead, quote, onMediumUsed, onDone }) {
     const summaryText = [
       `Quote for ${lead.name} \u2014 ${quote.variant}`,
       "",
-      `Ex-Showroom: ${formatINR(quote.exShowroom)}`,
-      `RTO: ${formatINR(quote.rto)}`,
-      `Insurance: ${formatINR(quote.insurance)}`,
-      ...quote.tcs > 0 ? [`TCS: ${formatINR(quote.tcs)}`] : [],
-      `Handling: ${formatINR(quote.handling)}`,
-      ...IS_ATHER && quote.care > 0 ? [`AtherStack Pro: ${formatINR(quote.care)}`] : [],
-      ...IS_ATHER && quote.warranty > 0 ? [`Eight70 battery warranty: ${formatINR(quote.warranty)}`] : [],
+      ...IS_ATHER ? [
+        `Ex-Showroom: ${formatINR(quote.listPrice ?? quote.exShowroom)}`,
+        ...quote.subsidy > 0 ? [`${OEM.subsidy.name} Subsidy: ${signedINR(-quote.subsidy)}`] : [],
+        `Insurance: ${formatINR(quote.insurance)}`,
+        `RTO & Registration: ${formatINR(quote.rto)}`,
+        ...quote.care > 0 ? [`AtherStack Pro: ${formatINR(quote.care)}`] : [],
+        ...quote.warranty > 0 ? [`Eight70 battery warranty: ${formatINR(quote.warranty)}`] : [],
+        ...quote.ew > 0 ? [`Extended vehicle warranty: ${formatINR(quote.ew)}`] : [],
+      ] : [
+        `Ex-Showroom: ${formatINR(quote.exShowroom)}`,
+        `RTO: ${formatINR(quote.rto)}`,
+        `Insurance: ${formatINR(quote.insurance)}`,
+        ...quote.tcs > 0 ? [`TCS: ${formatINR(quote.tcs)}`] : [],
+        `Handling: ${formatINR(quote.handling)}`,
+      ],
       ...quote.accessories > 0 ? [`Accessories: ${formatINR(quote.accessories)}`] : [],
       ...quote.discount > 0 ? [`Discount: -${formatINR(quote.discount)}`] : [],
       "",
@@ -8479,18 +8515,27 @@ function QuoteShareScreen({ lead, quote, onMediumUsed, onDone }) {
     const mailLink = `mailto:${encodeURIComponent(lead.email || "")}?subject=${encodeURIComponent(`Your quote for ${quote.variant}`)}&body=${encodeURIComponent(summaryText)}`;
     const smsLink = `sms:${phoneDigits}?body=${encodeURIComponent(summaryText)}`;
     const copyToClipboard = () => {
-      if (navigator.clipboard) navigator.clipboard.writeText(summaryText);
+      // A denied clipboard permission must not surface as an unhandled error.
+      try { navigator.clipboard?.writeText(summaryText)?.catch?.(() => {}); } catch { /* ignore */ }
       markSent("Copy Text");
     };
     const breakdownRows = [
-      ["Ex-Showroom Price", quote.exShowroom],
-      ["RTO (Registration)", quote.rto],
-      ["Insurance (1st year)", quote.insurance],
-      ...quote.tcs > 0 ? [["TCS", quote.tcs]] : [],
-      ["Handling & Logistics", quote.handling],
-      // Ather: the add-ons are lines of their own so the breakdown adds up to the total.
-      ...IS_ATHER && quote.care > 0 ? [["AtherStack Pro", quote.care]] : [],
-      ...IS_ATHER && quote.warranty > 0 ? [["Eight70 battery warranty", quote.warranty]] : [],
+      // Ather: list price, subsidy and each add-on as lines of their own — same rows as the Sales Executive quote.
+      ...IS_ATHER ? [
+        ["Ex-Showroom Price", quote.listPrice ?? quote.exShowroom],
+        ...quote.subsidy > 0 ? [[`${OEM.subsidy.name} Subsidy`, -quote.subsidy]] : [],
+        [ATHER_INSURANCE_LABEL, quote.insurance],
+        [ATHER_RTO_LABEL, quote.rto],
+        ...quote.care > 0 ? [["AtherStack Pro", quote.care]] : [],
+        ...quote.warranty > 0 ? [["Eight70 battery warranty", quote.warranty]] : [],
+        ...quote.ew > 0 ? [["Extended vehicle warranty (+2 yr)", quote.ew]] : [],
+      ] : [
+        ["Ex-Showroom Price", quote.exShowroom],
+        ["RTO (Registration)", quote.rto],
+        ["Insurance (1st year)", quote.insurance],
+        ...quote.tcs > 0 ? [["TCS", quote.tcs]] : [],
+        ["Handling & Logistics", quote.handling],
+      ],
       ...quote.accessories > 0 ? [["Accessories", quote.accessories]] : [],
       ...quote.discount > 0 ? [["Discount", -quote.discount]] : []
     ];
