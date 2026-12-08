@@ -4567,7 +4567,9 @@ function InventoryScreen({ leads, showToast, onUpdateLead, currentUser, released
         u.color.toLowerCase().includes(term) || (canAllocate && u.vin.toLowerCase().includes(term)))
     : catUnits;
 
-  const models = [...new Set(searched.map(u => u.model))].sort();
+  // Ather: catalogue order (Rizta, Konarc, 450X…) rather than alphabetical.
+  const models = IS_ATHER ? MODELS.map(m => m.name).filter(m => searched.some(u => u.model === m)).concat([...new Set(searched.map(u => u.model))].filter(m => !findModel(m)).sort())
+    : [...new Set(searched.map(u => u.model))].sort();
 
   const doBlock = (unit, lead, mismatches, resolution) => {
     setUnits(us => us.map(u => u.id === unit.id
