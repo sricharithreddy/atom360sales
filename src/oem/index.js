@@ -1,4 +1,4 @@
-/* OEM switch — which brand the demo is running as (Hyundai | River). See ./README.md.
+/* OEM switch — which brand the demo is running as (Hyundai | Ather | River). See ./README.md.
 
    The active OEM is decided once, at module load, from:
      1. `?oem=` in this page's URL (the showcase shell puts it on every iframe src),
@@ -9,9 +9,10 @@
 
 import river from "./river.js";
 import hyundai from "./hyundai.js";
+import ather from "./ather.js";
 
-export const OEMS = { hyundai, river };
-export const OEM_KEYS = ["hyundai", "river"];          // picker order
+export const OEMS = { hyundai, ather, river };
+export const OEM_KEYS = ["hyundai", "ather", "river"];          // picker order
 export const DEFAULT_OEM = "river";
 export const OEM_STORAGE_KEY = "ap.oem";
 
@@ -49,6 +50,9 @@ export const OEM_KEY = currentOemKey();
 export const OEM = OEMS[OEM_KEY];
 export const IS_HYUNDAI = OEM_KEY === "hyundai";
 export const IS_RIVER = OEM_KEY === "river";
+export const IS_ATHER = OEM_KEY === "ather";
+/** Several models in the catalogue (Hyundai, Ather) — stock / lead lines carry `model` and `key`. */
+export const IS_MULTI_MODEL = !IS_RIVER;
 
 /* ---------------- Words ---------------- */
 export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -168,3 +172,23 @@ export function pickVehicle(seed, oem = OEM) {
   const colour = pickColour(model, variant, typeof s === "function" ? s : s + ":c", oem);
   return { model, variant, colour };
 }
+
+/* ---------------- Add-ons ---------------- */
+/** Software pack price for a model + variant (Ather: AtherStack Pro). 0 = included, null = not offered. */
+export function softwarePackPrice(modelName, variantName, packKey, oem = OEM) {
+  const pack = (oem.softwarePacks || []).find((p) => !packKey || p.key === packKey);
+  if (!pack) return null;
+  const v = findVariant(modelName, variantName, oem);
+  if (!v) return null;
+  return pack.priceByVariant[`${modelName} ${v.name}`] ?? null;
+}
+/** Every paid add-on as one grouped list { key, group, label, amount, desc, approx?, included?, recurring? }.
+ *  Ather defines OEM.addOns; other OEMs are derived from their protectionPlans + accessories. */
+export function addOnsOf(oem = OEM) {
+  if (oem.addOns) return oem.addOns;
+  return [
+    ...oem.protectionPlans.filter((p) => p.price > 0).map((p) => ({ key: p.key, group: "Warranty", label: p.label || p.name, amount: p.price, desc: p.desc })),
+    ...oem.accessories.map((a) => ({ key: a.key, group: "Accessory", label: a.label, amount: a.amount, desc: "" })),
+  ];
+}
+export const ADD_ONS = addOnsOf(OEM);

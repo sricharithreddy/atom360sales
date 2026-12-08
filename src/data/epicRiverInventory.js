@@ -16,10 +16,15 @@
    — Hyundai cars by model × variant × colour × age bucket, sized from OEM.network.stockBase
    (Flagship ≈ 160, Showroom ≈ 85, City showroom ≈ 35 cars; ≈ 4–5 weeks of sales). Hyundai lines
    also carry `model` and `key` ("Creta SX MT Petrol"), and only lines with units > 0 are listed. The two
-   demo showrooms are again L014 / L015 (Kondapur, Banjara Hills). River output is unchanged.     */
+   demo showrooms are again L014 / L015 (Kondapur, Banjara Hills).
+   With ?oem=ather the same multi-model generator (own seeds) stocks Autoprism Electric's 38 Ather
+   Spaces — Rizta / Konarc / 450X / 450S / 450 Apex by variant × colour, sized from OEM.network.stockBase
+   (Flagship ≈ 150, Ather Space ≈ 80, Compact ≈ 40 scooters; ≈ three weeks of sales; the 450 Apex is
+   not stocked at compact Spaces). Demo Spaces L014 / L015 = Indiranagar / Koramangala (Bengaluru).
+   River and Hyundai output are unchanged.                                                       */
 
 import { LOCATIONS, monthsOpen } from "./epicRiverLocations.js";
-import { OEM, IS_HYUNDAI } from "../oem/index.js";
+import { OEM, IS_HYUNDAI, IS_ATHER, IS_MULTI_MODEL } from "../oem/index.js";
 
 export const INVENTORY_AS_OF = "2026-11-19";
 
@@ -29,14 +34,15 @@ const RIVER_VARIANTS = [
 ];
 const RIVER_COLOURS = ["Monsoon Blue", "Summer Red", "Spring Yellow", "Winter White", "Storm Grey"];
 /** Stock variants for the active OEM.
- *  River: [{ key: "750W", exShowroom }].  Hyundai: one row per model × variant,
- *  [{ key: "Creta SX MT Petrol", model: "Creta", variant: "SX MT Petrol", exShowroom }] in catalogue order. */
-export const STOCK_VARIANTS = IS_HYUNDAI
+ *  River: [{ key: "750W", exShowroom }].  Hyundai / Ather: one row per model × variant,
+ *  [{ key: "Creta SX MT Petrol", model: "Creta", variant: "SX MT Petrol", exShowroom }] in catalogue order
+ *  (Ather: { key: "Rizta Z 3.7 kWh", model: "Rizta", variant: "Z 3.7 kWh", … }). */
+export const STOCK_VARIANTS = IS_MULTI_MODEL
   ? OEM.models.flatMap(m => m.variants.map(v => ({ key: `${m.name} ${v.name}`, model: m.name, variant: v.name, exShowroom: v.exShowroom })))
   : RIVER_VARIANTS;
 /** Stock colour names for the active OEM. Hyundai: every colour in the catalogue (each model / variant
  *  offers a subset — see OEM.models[].colours and variant.colours). */
-export const STOCK_COLOURS = IS_HYUNDAI
+export const STOCK_COLOURS = IS_MULTI_MODEL
   ? [...new Set(OEM.models.flatMap(m => m.colours.map(c => c.name)))]
   : RIVER_COLOURS;
 /** @deprecated LEGACY, RIVER-ONLY in every OEM — kept only so apps not yet converted to the OEM switch
@@ -84,7 +90,7 @@ const CACHE = new Map();
  *  Returns { locId, total, value, aged90, demo, lines: [{ variant, colour, exShowroom, units, buckets:[4] }] } */
 export function stockFor(locId) {
   if (CACHE.has(locId)) return CACHE.get(locId);
-  if (IS_HYUNDAI) { const h = hyundaiStockFor(locId); CACHE.set(locId, h); return h; }
+  if (IS_MULTI_MODEL) { const h = multiStockFor(locId); CACHE.set(locId, h); return h; }
   const loc = LOCATIONS.find(l => l.id === locId);
   if (!loc) throw new Error(`Unknown location ${locId}`);
   const r = rng("inv:" + locId);
@@ -119,7 +125,7 @@ export function stockFor(locId) {
  *  Hyundai: `variant` is the variant name with `model` given ("SX MT Petrol", colour, "Creta"), or the full
  *  key ("Creta SX MT Petrol"). Without a model, a bare variant name sums across models that share it. */
 export function unitsOf(locId, variant, colour, model) {
-  if (IS_HYUNDAI) {
+  if (IS_MULTI_MODEL) {
     return stockFor(locId).lines
       .filter(x => x.colour === colour && (x.key === variant || (x.variant === variant && (!model || x.model === model))))
       .reduce((n, x) => n + x.units, 0);
@@ -130,13 +136,14 @@ export function unitsOf(locId, variant, colour, model) {
 
 /** Ids of the two stores the Telecaller / Sales Executive / Manager logins work.
  *  (Name kept for compatibility — with ?oem=hyundai these are the two Hyderabad showrooms.) */
-export const PUNE_STORES = IS_HYUNDAI ? { Kondapur: "L014", "Banjara Hills": "L015" } : { Aundh: "L014", "Shivaji Nagar": "L015" };
+export const PUNE_STORES = IS_HYUNDAI ? { Kondapur: "L014", "Banjara Hills": "L015" }
+  : IS_ATHER ? { Indiranagar: "L014", Koramangala: "L015" } : { Aundh: "L014", "Shivaji Nagar": "L015" };
 /** Same as PUNE_STORES, OEM-neutral name. */
 export const DEMO_STORES = PUNE_STORES;
 
-/* ---------------- Hyundai stock ----------------
+/* ---------------- Hyundai / Ather stock ----------------
    total by format × ramp × noise → split across models (catalogue weight × noise; Ioniq 5 only at
-   Flagships, fleet Prime models not at Express) → each model's units across up to 6 variants →
+   Flagships, fleet Prime models not at Express; a model's `notAt` formats skipped) → each model's units across up to 6 variants →
    each variant's units across up to 4 of its colours → age buckets. Every split is exact. */
 function topK(weights, k, r) {
   const idx = weights.map((w, i) => [w * (0.5 + r()), i]).sort((a, b) => b[0] - a[0]).slice(0, k).map(([, i]) => i);
@@ -149,11 +156,11 @@ function ageUnits(n, w, r) {
   for (let k = 0; k < n; k++) { let x = r() * t, b = 0; while (b < 3 && (x -= w[b]) > 0) b++; out[b]++; }
   return out;
 }
-function hyundaiStockFor(locId) {
+function multiStockFor(locId) {
   const loc = LOCATIONS.find(l => l.id === locId);
   if (!loc) throw new Error(`Unknown location ${locId}`);
   const net = OEM.network;
-  const r = rng("hinv:" + locId);
+  const r = rng((IS_HYUNDAI ? "hinv:" : "ainv:") + locId);
   const months = monthsOpen(loc);
   const ramp = months >= 6 ? 1 : 0.45 + 0.09 * Math.max(0, months);
   const total = Math.max(8, Math.round(net.stockBase[loc.format] * ramp * (0.85 + r() * 0.3)));
@@ -161,6 +168,7 @@ function hyundaiStockFor(locId) {
   const modelW = OEM.models.map(m => {
     if (m.name === "Ioniq 5" && loc.format !== "Flagship") return 0;
     if (m.name.startsWith("Prime") && loc.format === "Express") return 0;
+    if (m.notAt && m.notAt.includes(loc.format)) return 0;
     return m.weight * (0.7 + r() * 0.6);
   });
   const perModel = splitInt(total, modelW);

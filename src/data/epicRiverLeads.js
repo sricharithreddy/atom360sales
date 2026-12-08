@@ -15,9 +15,11 @@
    models / variants / colours from the catalogue, test drives, exchange of old cars and car loans
    of ~₹8–20 L. Same lead shape, plus `plan` (protection plan) and `exShowroom`; `exchange` carries
    both `bike` (legacy key) and `vehicle`. Stage keys stay generic ("test_ride" = the test drive /
-   ride stage, as do `testRideAt`) — show them with OEM.testNoun. River output is unchanged.    */
+   ride stage, as do `testRideAt`) — show them with OEM.testNoun.
+   With ?oem=ather: an Autoprism Electric pool (Indiranagar L014 / Koramangala L015, Bengaluru) — see
+   the Ather section below. River and Hyundai output are unchanged.                               */
 
-import { OEM, IS_HYUNDAI, competitorsOf, bookingAmountOf, onRoadPrice } from "../oem/index.js";
+import { OEM, IS_HYUNDAI, IS_ATHER, IS_MULTI_MODEL, competitorsOf, bookingAmountOf, onRoadPrice, softwarePackPrice } from "../oem/index.js";
 
 const TODAY = new Date("2026-11-19T10:00:00+05:30");
 
@@ -418,23 +420,226 @@ function hyundaiLeads() {
   });
 }
 
+/* ================= Ather pool (?oem=ather) =================
+   Same structure, stage mix and guarantees as the pools above, own seeds ("ae-…"): the two Bengaluru
+   Ather Spaces Indiranagar (L014) and Koramangala (L015), the same staff names, Ather models / variants
+   / colours from the catalogue, test rides, exchange of old petrol scooters, scooter loans of
+   ~₹0.8–1.7 L, AtherStack Pro (Pro Pack) on many bookings, Eight70, home charger and Ather Grid talk.
+   Extra lead fields: `stackPro` (bool — AtherStack Pro taken / wanted) and `addOns` (keys from
+   OEM.addOns, booked / retailed / delivered leads only). */
+const A_FIRST = ["Karthik", "Pooja", "Arjun", "Divya", "Rakesh", "Shwetha", "Manjunath", "Kavya", "Naveen", "Sindhu", "Prashanth", "Ananya", "Suhas", "Meghana", "Vinay", "Nithya", "Abhishek", "Rashmi", "Santosh", "Deepa", "Harish", "Chaitra", "Akshay", "Lavanya", "Girish", "Sneha", "Vikram", "Bhavya", "Rohit", "Aishwarya", "Sanjay", "Priyanka", "Kiran", "Nandini", "Aditya", "Shruti", "Varun", "Keerthana", "Imran", "Ayesha", "Joel", "Anjali", "Sreejith", "Athira", "Vignesh", "Revathi", "Mohammed", "Fathima", "Siddharth", "Tanvi", "Pradeep", "Swathi", "Nikhil", "Ramya", "Sachin", "Lakshmi", "Gautham", "Neha", "Rahul", "Sowmya"];
+const A_LAST = ["Gowda", "Rao", "Shetty", "Hegde", "Kamath", "Bhat", "Reddy", "Naidu", "Iyer", "Iyengar", "Nair", "Menon", "Pillai", "Krishnan", "Subramanian", "Murthy", "Prasad", "Kulkarni", "Patil", "Sharma", "Gupta", "Jain", "Agarwal", "Khan", "Ahmed", "D'Souza", "Fernandes", "Thomas", "Joseph", "Singh"];
+const A_LOCALITY = {
+  L014: ["Indiranagar", "Domlur", "HAL 2nd Stage", "Jeevan Bima Nagar", "CV Raman Nagar", "Old Airport Road", "Ulsoor", "Kaggadasapura", "Murugeshpalya", "Ejipura"],
+  L015: ["Koramangala", "BTM Layout", "HSR Layout", "Ejipura", "Madiwala", "Jakkasandra", "Agara", "Bellandur", "Tavarekere", "Adugodi"],
+};
+const A_SOURCE_W = [["Walk-in", 18], ["Ather website", 17], ["Ather app", 8], ["Referral", 12], ["BikeDekho", 8], ["BikeWale", 6], ["Google Ad", 10], ["Instagram Ad", 10], ["Facebook Ad", 5], ["Justdial", 4], ["Corporate/Fleet", 2]];
+const A_LOST_W = [["Not reachable", 24], ["Price / budget", 18], ["Bought competitor", 16], ["Postponed purchase", 12], ["Finance rejected", 8], ["Charging / range concern", 9], ["Long delivery wait", 5], ["Low exchange value", 4], ["Other", 4]];
+const A_PLANS = () => OEM.protectionPlans.filter(p => p.price > 0);
+const A_ADDON_KEYS = ["eight70", "halo", "halo_bit", "frunk", "body_guard", "back_rest", "seat_cover", "scooter_cover", "dot_charger"];
+
+const A_NOTES = {
+  new: ["Booked a test ride on the {src}; wants a callback in the evening.", "Asked for the {model} on-road price in Bengaluru.", "Wants to know if a home charger can go in the apartment basement."],
+  attempted: ["Call not answered; WhatsApp sent with the {model} brochure.", "Busy — asked to call after 6 pm.", "Switched off twice; will retry tomorrow morning."],
+  contacted: ["Interested in the {variant}; comparing with {comp}.", "Wants EMI options under ₹{emi}/month.", "Asked about exchange for an old {bike}."],
+  interested: ["Budget fits; wants a test ride this weekend.", "Family wants to check the Rizta's seat and storage in person.", "Prefers {colour}; asked about delivery time."],
+  test_ride: ["Test ride done — liked the ride quality and the dashboard.", "Took a test ride with spouse; discussing the loan.", "Test ride booked for Saturday 11 am."],
+  booking: ["Booked with ₹{book} token; loan via {lender}.", "Booking done; waiting for {colour} allotment.", "Booked; exchange of {bike} at ₹{exch}."],
+  retailed: ["Invoice raised; registration in progress.", "Retailed with AtherStack Pro and {plan}.", "Payment complete; home charger install being scheduled."],
+  delivered: ["Delivered; happy with the new {model}.", "Delivered with a Halo helmet and seat cover.", "Delivered — asked about the first free service."],
+  lost: ["Lost: {reason}.", "Closed as lost — {reason}.", "Customer said: {reason}."],
+};
+
+function makeLeadAth(i) {
+  const r = rng("ae-lead:" + i);
+  const store = r() < 0.6 ? "L014" : "L015";
+  const first = pick(r, A_FIRST), last = pick(r, A_LAST);
+  const source = pickW(r, A_SOURCE_W);
+  const stage = pickW(r, [["new", 12], ["attempted", 11], ["contacted", 13], ["interested", 12], ["test_ride", 11], ["booking", 10], ["retailed", 7], ["delivered", 8], ["lost", 16]]);
+  const order = STAGES.indexOf(stage);
+  const ageDays = stage === "new" ? Math.floor(r() * 3) : Math.floor(2 + r() * (stage === "delivered" ? 75 : 45));
+  const m = pickW(r, OEM.models.map(x => [x, x.weight]));
+  const v = pickW(r, m.variants.map(x => [x, x.weight]));
+  const colour = pickW(r, m.colours.filter(c => v.colours.includes(c.name)).map(c => [c.name, c.weight]));
+  const team = SALES_TEAM.filter(p => p.store === store);
+  const hasSE = order >= STAGES.indexOf("interested") && stage !== "lost" || (stage === "lost" && r() < 0.5);
+  const se = hasSE ? (store === "L014" && r() < 0.62 ? SALES_TEAM[0] : pick(r, team)) : null;
+  const exBike = () => { const b = pick(r, OEM.exchangeVehicles); return { bike: b, vehicle: b, year: 2012 + Math.floor(r() * 10), value: 12000 + Math.round(r() * 36) * 1000 }; };
+  const exchange = r() < 0.4 ? exBike() : null;
+  const onRoad = onRoadPrice(m.name, v.name).total;
+  // Scooter loan ≈ 75–95% of on-road, kept within OEM.loanRange.
+  const finance = r() < 0.58 ? { lender: pickW(r, OEM.lenders.map(x => [x.name, x.share])),
+    amount: Math.min(OEM.loanRange[1], Math.max(OEM.loanRange[0], Math.round((onRoad * (0.75 + r() * 0.2)) / 1000) * 1000)) } : null;
+  const lostReason = stage === "lost" ? pickW(r, A_LOST_W) : null;
+  const lostAt = stage === "lost" ? pickW(r, [["attempted", 30], ["contacted", 28], ["interested", 20], ["test_ride", 15], ["booking", 7]]) : null;
+  const comp = pick(r, competitorsOf(m.name));
+  const closed = ["booking", "retailed", "delivered"].includes(stage);
+  const packPrice = softwarePackPrice(m.name, v.name) || 0;
+  const stackPro = packPrice === 0 ? true : r() < (closed ? 0.62 : 0.45);     // Apex ships with it
+  const planObj = closed && r() < 0.4 ? pick(r, A_PLANS()) : null;
+  const addOns = closed ? A_ADDON_KEYS.filter(() => r() < 0.22) : [];
+  const book = bookingAmountOf(m.name);
+  const emi = finance ? Math.round((finance.amount * 0.0322) / 100) * 100 : 4000;   // ≈ 3-yr loan at ~11%
+  const fill = (t) => t.replace("{src}", source === "Ather app" ? "Ather app" : source === "Ather website" ? "Ather website" : source)
+    .replace("{variant}", `${m.name} ${v.name}`).replace("{model}", m.name).replace("{comp}", comp)
+    .replace("{bike}", exchange ? exchange.vehicle : "petrol scooter").replace("{colour}", colour)
+    .replace("{lender}", finance ? finance.lender : "own funds").replace("{exch}", exchange ? exchange.value.toLocaleString("en-IN") : "—")
+    .replace("{book}", book.toLocaleString("en-IN")).replace("{emi}", emi.toLocaleString("en-IN"))
+    .replace("{plan}", planObj ? planObj.label : "the standard warranty")
+    .replace("{reason}", (lostReason || "").toLowerCase() + (lostReason === "Bought competitor" ? ` (${comp})` : ""));
+  const createdAt = daysAgo(ageDays + Math.floor(r() * 4), 9 + Math.floor(r() * 9));
+  const lastActivityAt = daysAgo(Math.max(0, Math.floor(ageDays * r() * 0.5)), 10 + Math.floor(r() * 8));
+  const followUpAt = ["new", "attempted", "contacted", "interested", "test_ride", "booking"].includes(stage)
+    ? daysAgo(-Math.floor(r() * 5) + (r() < 0.25 ? 1 : 0), 10 + Math.floor(r() * 8)) : null;
+  const note = pick(r, A_NOTES[stage]);
+  return {
+    id: `AE-${String(41000 + i)}`,
+    name: `${first} ${last}`,
+    phone: `+91 9${String(800000000 + Math.floor(r() * 199999999)).slice(0, 9)}`,
+    store, storeName: store === "L014" ? "Indiranagar" : "Koramangala",
+    locality: pick(r, A_LOCALITY[store]),
+    source, stage, model: m.name, variant: v.name, colour,
+    fuel: v.fuel, transmission: v.transmission, exShowroom: v.exShowroom,
+    plan: planObj ? planObj.name : null,
+    stackPro, addOns,
+    rating: 1 + Math.floor(r() * 5),
+    telecaller: TELECALLER,
+    se: se ? se.name : null,
+    exchange, finance,
+    testRideAt: order >= STAGES.indexOf("test_ride") && stage !== "lost" ? daysAgo(Math.max(0, ageDays - 3), 11) : null,
+    bookingAmount: order >= STAGES.indexOf("booking") && stage !== "lost" ? book : 0,
+    lostReason, lostAt, lostTo: lostReason === "Bought competitor" ? comp : null,
+    createdAt, lastActivityAt, followUpAt,
+    note: fill(note),
+  };
+}
+
+const A_CALL_COMMENTS = {
+  intro: [
+    "Introduced the {model}; customer asked about real-world range and charging time.",
+    "Shared the {model} price list on WhatsApp; on-road about ₹{onroad} L for the {variant}.",
+    "Customer rides ~25 km a day; the {variant} covers a week on one charge.",
+    "Explained the home charger — portable / Ather Duo / Ather Dot by variant — and install in the parking.",
+    "Asked about Ather Grid; showed the fast chargers near Indiranagar and Koramangala in the app.",
+  ],
+  qualify: [
+    "Budget around ₹{budget} L; open to a loan. Shared {lender} EMI from ₹{emi}/month.",
+    "Has an old {bike} for exchange; asked for a valuation.",
+    "Comparing with {comp}; highlighted the Ather service network, Grid and the touchscreen.",
+    "Wants {colour}; checked stock at {store} — available.",
+    "Explained AtherStack Pro (the Pro Pack): ₹{pack} for the {variant} — navigation, theft alerts, 5-yr battery warranty.",
+    "Spouse will join for the test ride; prefers a weekend slot.",
+  ],
+  testride: [
+    "Test ride done; liked the pickup, the big seat and the flat floorboard.",
+    "Family checked the Rizta's 34 L boot; asked about the 22 L frunk accessory.",
+    "Took a 6 km test ride on Old Airport Road; liked the regen and the Maps view.",
+    "Compared the ride with {comp}; preferred the {model}'s handling.",
+  ],
+  close: [
+    "Discussed Eight70 (₹4,999, 8 yr / 80,000 km battery cover); customer will add it.",
+    "Loan documents collected; file logged with {lender}.",
+    "Exchange value of ₹{exch} accepted for the {bike}.",
+    "Token of ₹{book} paid; booking confirmed for the {variant}{pro}.",
+    "Asked for a Halo helmet and a body guard with the delivery.",
+  ],
+  after: [
+    "Invoice shared; registration in progress.",
+    "Delivery scheduled for Saturday 11 am at {store}; home charger install fixed for Friday.",
+    "Delivered; set up the Ather app, Ping my scooter and Grid payments with the customer.",
+    "Post-delivery call: happy with the scooter, getting ~{range} km real range.",
+    "Reminder for the first free service at 1,000 km or one month.",
+  ],
+  lost: [
+    "Customer says the on-road price is above budget even with EMI.",
+    "Customer has booked {comp}; closing the lead.",
+    "Loan not approved; customer not ready to pay upfront.",
+    "No charging point in the rented flat's parking; postponing the purchase.",
+    "Not reachable after multiple attempts; marking lost.",
+    "Exchange offer too low for the old scooter; dropped out.",
+  ],
+};
+const A_LOST_MAP = { "Not reachable": 4, "Price / budget": 0, "Bought competitor": 1, "Finance rejected": 2, "Charging / range concern": 3, "Low exchange value": 5 };
+
+function buildCallsAth(l, i) {
+  const r = rng("ae-calls:" + i);
+  const [lo, hi] = CONNECTED_RANGE[l.stage];
+  const nConn = lo + Math.floor(r() * (hi - lo + 1));
+  const nMiss = l.stage === "attempted" ? 1 + Math.floor(r() * 3) : Math.floor(r() * 3);
+  const onRoad = onRoadPrice(l.model, l.variant).total;
+  const v = OEM.models.find(m => m.name === l.model).variants.find(x => x.name === l.variant);
+  const pack = softwarePackPrice(l.model, l.variant);
+  const comp = l.lostTo || pick(r, competitorsOf(l.model));
+  const fill = (t) => t.replace("{bike}", l.exchange ? l.exchange.vehicle : "petrol scooter").replace("{comp}", comp)
+    .replace("{colour}", l.colour).replace("{store}", l.storeName).replace("{lender}", l.finance ? l.finance.lender : OEM.lenders[0].name)
+    .replace("{exch}", l.exchange ? l.exchange.value.toLocaleString("en-IN") : "25,000").replace("{variant}", `${l.model} ${l.variant}`)
+    .replace("{variant}", `${l.model} ${l.variant}`).replace("{model}", l.model).replace("{model}", l.model)
+    .replace("{onroad}", lakh1(onRoad)).replace("{budget}", lakh1(Math.round(onRoad / 10000) * 10000))
+    .replace("{emi}", (l.finance ? Math.round((l.finance.amount * 0.0322) / 100) * 100 : 4200).toLocaleString("en-IN"))
+    .replace("{pack}", pack ? pack.toLocaleString("en-IN") : "—").replace("{pro}", l.stackPro ? " with AtherStack Pro" : "")
+    .replace("{book}", bookingAmountOf(l.model).toLocaleString("en-IN")).replace("{range}", String(Math.round((v.range || 120) * 0.75)));
+  const phases = ["intro", "qualify", "qualify", "testride", "close", "close", "after", "after"];
+  const conn = [];
+  const used = new Set();
+  for (let k = 0; k < nConn; k++) {
+    let ph = phases[Math.min(k, phases.length - 1)];
+    if (l.stage === "lost" && k === nConn - 1) ph = "lost";
+    if (["contacted", "interested"].includes(l.stage) && (ph === "testride" || ph === "close" || ph === "after")) ph = "qualify";
+    if (l.stage === "test_ride" && (ph === "close" || ph === "after")) ph = "testride";
+    if (l.stage === "booking" && ph === "after") ph = "close";
+    let pool = A_CALL_COMMENTS[ph].filter(t => !used.has(t));
+    if (!pack) pool = pool.filter(t => !t.includes("{pack}"));            // Apex: pack already included
+    const raw = pick(r, pool.length ? pool : A_CALL_COMMENTS[ph]); used.add(raw);
+    let text = fill(raw);
+    if (l.stage === "lost" && k === nConn - 1 && l.lostReason && A_LOST_MAP[l.lostReason] != null) text = fill(A_CALL_COMMENTS.lost[A_LOST_MAP[l.lostReason]]);
+    conn.push({ connected: true, outcome: "Connected", comment: text, durationSec: 60 + Math.floor(r() * 420) });
+  }
+  const MISS_NOTE = { "No answer": "No answer; WhatsApp sent.", "Busy": "Busy; will call back in the evening.",
+    "Switched off": "Phone switched off; retry tomorrow.", "Call back later": "Asked to call back after 6 pm." };
+  const miss = Array.from({ length: nMiss }, () => { const o = pick(r, NOT_CONNECTED); return { connected: false, outcome: o, comment: MISS_NOTE[o], durationSec: 0 }; });
+  const seq = [];
+  let mi = 0;
+  conn.forEach((c) => { if (mi < miss.length && r() < 0.5) seq.push(miss[mi++]); seq.push(c); });
+  while (mi < miss.length) seq.push(miss[mi++]);
+  const t0 = new Date(l.createdAt).getTime(), t1 = Math.max(t0 + 3600e3, new Date(l.lastActivityAt).getTime());
+  const telecallerCalls = Math.max(1, Math.ceil(seq.length * 0.4));
+  return seq.map((c, k) => {
+    const at = new Date(t0 + ((t1 - t0) * (k + 1)) / (seq.length + 1));
+    at.setHours(10 + ((k * 3 + i) % 9), (k * 17 + i) % 60, 0, 0);
+    return { ...c, at: at.toISOString(), by: l.se && k >= telecallerCalls ? l.se : TELECALLER };
+  });
+}
+
+function atherLeads() {
+  return Array.from({ length: 360 }, (_, i) => {
+    const l = makeLeadAth(i + 1);
+    if (l.lostReason === "Low exchange value" && !l.exchange) {
+      const r = rng("ae-exch:" + (i + 1));
+      const b = pick(r, OEM.exchangeVehicles);
+      l.exchange = { bike: b, vehicle: b, year: 2012 + Math.floor(r() * 9), value: 10000 + Math.round(r() * 14) * 1000 };
+    }
+    l.calls = buildCallsAth(l, i + 1);
+    return l;
+  });
+}
+
 /* Exports: the active OEM's lists and pool. */
-export const LEAD_SOURCES = IS_HYUNDAI ? OEM.leadSources : R_LEAD_SOURCES;
-/** River: "750W", "750W + Plus Two", … · Hyundai: "Creta SX MT Petrol", … (model + variant). */
-export const VARIANTS = IS_HYUNDAI ? OEM.models.flatMap(m => m.variants.map(v => `${m.name} ${v.name}`)) : R_VARIANTS;
+export const LEAD_SOURCES = IS_MULTI_MODEL ? OEM.leadSources : R_LEAD_SOURCES;
+/** River: "750W", "750W + Plus Two", … · Hyundai / Ather: "Creta SX MT Petrol", "Rizta Z 3.7 kWh", … (model + variant). */
+export const VARIANTS = IS_MULTI_MODEL ? OEM.models.flatMap(m => m.variants.map(v => `${m.name} ${v.name}`)) : R_VARIANTS;
 export const MODELS = OEM.models.map(m => m.name);
-export const COLOURS = IS_HYUNDAI ? [...new Set(OEM.models.flatMap(m => m.colours.map(c => c.name)))] : R_COLOURS;
+export const COLOURS = IS_MULTI_MODEL ? [...new Set(OEM.models.flatMap(m => m.colours.map(c => c.name)))] : R_COLOURS;
 /** Typical exchange vehicles (old petrol scooters / old cars). Legacy name kept. */
-export const EXCHANGE_BIKES = IS_HYUNDAI ? OEM.exchangeVehicles : R_EXCHANGE_BIKES;
+export const EXCHANGE_BIKES = IS_MULTI_MODEL ? OEM.exchangeVehicles : R_EXCHANGE_BIKES;
 export const EXCHANGE_VEHICLES = EXCHANGE_BIKES;
-export const LENDERS = IS_HYUNDAI ? OEM.lenders.map(x => x.name) : R_LENDERS;
-export const LOST_REASONS = IS_HYUNDAI ? OEM.lostReasons : R_LOST_REASONS;
-export const COMPETITORS = IS_HYUNDAI ? OEM.competitors : R_COMPETITORS;
+export const LENDERS = IS_MULTI_MODEL ? OEM.lenders.map(x => x.name) : R_LENDERS;
+export const LOST_REASONS = IS_MULTI_MODEL ? OEM.lostReasons : R_LOST_REASONS;
+export const COMPETITORS = IS_MULTI_MODEL ? OEM.competitors : R_COMPETITORS;
 /** Demo store id → showroom name. */
-export const STORE_NAMES = IS_HYUNDAI ? { L014: "Kondapur", L015: "Banjara Hills" } : { L014: "Aundh", L015: "Shivaji Nagar" };
+export const STORE_NAMES = IS_HYUNDAI ? { L014: "Kondapur", L015: "Banjara Hills" } : IS_ATHER ? { L014: "Indiranagar", L015: "Koramangala" } : { L014: "Aundh", L015: "Shivaji Nagar" };
 
 /** The full pool (360 leads), ~62% L014 / ~38% L015; every stage well represented. */
-export const LEADS = IS_HYUNDAI ? hyundaiLeads() : riverLeads();
+export const LEADS = IS_HYUNDAI ? hyundaiLeads() : IS_ATHER ? atherLeads() : riverLeads();
 
 /** Leads for a login.
  *  telecaller → early-funnel + lost (≥ 100)       sales → Rahul Kumar's leads + unassigned Aundh walk-ins (≥ 100)

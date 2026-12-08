@@ -21,10 +21,14 @@
      address, phone   only on real rows
 
    OEM-aware: with ?oem=hyundai, GROUP / ZONES / LOCATIONS come from ./hyundaiLocations.js instead
-   (36 Autoprism Hyundai outlets, same row shape). The River rows below are unchanged.        */
+   (36 Autoprism Hyundai outlets, same row shape); with ?oem=ather from ./atherLocations.js (38
+   Autoprism Electric "Ather Space" outlets). The River rows below are unchanged.              */
 
-import { IS_HYUNDAI } from "../oem/index.js";
+import { IS_HYUNDAI, IS_ATHER } from "../oem/index.js";
 import * as HY from "./hyundaiLocations.js";
+import * as ATH from "./atherLocations.js";
+
+const OTHER = IS_HYUNDAI ? HY : IS_ATHER ? ATH : null;   // null = River (rows below)
 
 const RIVER_GROUP = {
   name: "Epic River",
@@ -35,14 +39,14 @@ const RIVER_GROUP = {
   targetOutlets: 100,
 };
 
-export const GROUP = IS_HYUNDAI ? HY.GROUP : RIVER_GROUP;
+export const GROUP = OTHER ? OTHER.GROUP : RIVER_GROUP;
 
 const RIVER_ZONES = [
   { key: "TG-AP", label: "Telangana & Andhra", states: ["Telangana", "Andhra Pradesh"] },
   { key: "WEST", label: "Maharashtra", states: ["Maharashtra"] },
   { key: "SOUTH", label: "Tamil Nadu & Karnataka", states: ["Tamil Nadu", "Karnataka"] },
 ];
-export const ZONES = IS_HYUNDAI ? HY.ZONES : RIVER_ZONES;
+export const ZONES = OTHER ? OTHER.ZONES : RIVER_ZONES;
 
 const R = (locality, city, state, cluster, format, opened, address, phone) =>
   ({ locality, city, state, cluster, format, opened, real: true, address, phone });
@@ -161,7 +165,7 @@ const ROWS = [
   P("Kankanady", "Mangaluru", "Karnataka", "Karnataka Districts", "Express", "2026-09"),
 ];
 
-export const LOCATIONS = (IS_HYUNDAI ? HY.ROWS : ROWS).map((r, i) => {
+export const LOCATIONS = (OTHER ? OTHER.ROWS : ROWS).map((r, i) => {
   const zone = ZONES.find(z => z.states.includes(r.state)).key;
   return { id: `L${String(i + 1).padStart(3, "0")}`, name: `${GROUP.name} — ${r.locality}`, zone, ...r };
 });
