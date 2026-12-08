@@ -11651,8 +11651,8 @@ function LearningScreen() {
       {view === "product" && (
         <>
           <div style={{ fontFamily: F, fontSize: 11.5, color: C.sub, marginBottom: 11, lineHeight: 1.45 }}>
-            For when a customer names a rival mid-call. Enough to hold the conversation and
-            book the drive — the Sales Executive takes it from there.
+            {IS_ATHER ? "For when a customer names a rival mid-call. Enough to hold the conversation and book the test ride — the Sales Executive takes it from there." : <>For when a customer names a rival mid-call. Enough to hold the conversation and
+            book the drive — the Sales Executive takes it from there.</>}
           </div>
           {COMPARISONS.map(c => {
             const id = c.ours + c.theirs;
@@ -12042,7 +12042,7 @@ function buildInsights({ rows, totals, prevTotals, bySource, byModel, role }) {
         + (worst.to === "Visit"
             ? hy("Getting people into a car is the step that most predicts a sale; try offering a home test drive.", "Getting people onto a scooter is the step that most predicts a sale; try offering a home test ride.")
             : worst.to === "Booking"
-            ? "Deals stall here on price or family approval. Ask what's unresolved before the drive ends, not after."
+            ? hy("Deals stall here on price or family approval. Ask what's unresolved before the drive ends, not after.", "Deals stall here on price or family approval. Ask what's unresolved before the drive ends, not after.", "Deals stall here on price or family approval. Ask what's unresolved before the test ride ends, not after.")
             : worst.to === "Contacted"
             ? "These leads were never reached. Speed matters more than anything else at this stage."
             : "Worth reviewing what happens immediately after this step."),
@@ -12212,7 +12212,7 @@ function DashboardScreen({ leads }) {
   })).filter(r => r.q > 0).sort((a, b) => b.rate - a.rate);
 
   const RANGES = [{ k: 1, l: "This month" }, { k: 3, l: "3 months" }, { k: 6, l: "6 months" }];
-  const DIMS = [{ k: "month", l: "By month" }, { k: "source", l: "By source" }, { k: "model", l: hy("By model", "By variant") }];
+  const DIMS = [{ k: "month", l: "By month" }, { k: "source", l: "By source" }, { k: "model", l: hy("By model", "By variant", "By model") }];
   const drillRow = tableRows.find(r => r.label === drill);
 
   return (
