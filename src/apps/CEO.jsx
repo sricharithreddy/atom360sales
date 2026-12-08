@@ -6,11 +6,16 @@ import {
 import { GROUP, ZONES, LOCATIONS, monthsOpen } from "../data/epicRiverLocations.js";
 import { stockFor, STOCK_VARIANTS, STOCK_COLOURS } from "../data/epicRiverInventory.js";
 import { MetricBox, MetricGrid } from "../ui/MetricGlass.jsx";
-import { OEM, IS_HYUNDAI, VEHICLE, testNoun, testNounPlural, TestNoun, vehicleWord, findModel, onRoadPrice } from "../oem/index.js";
+import { LEADS } from "../data/epicRiverLeads.js";
+import {
+  OEM, IS_HYUNDAI, IS_ATHER, IS_MULTI_MODEL, VEHICLE, testNoun, testNounPlural, TestNoun, vehicleWord, findModel, onRoadPrice,
+  softwarePackPrice, ADD_ONS,
+} from "../oem/index.js";
 
 /* ==================================================================================
    AUTOPRISM — CEO (the active OEM's dealer group: Epic River / Raam Group for River,
-   Autoprism Hyundai / Autoprism Motors for Hyundai — see src/oem)
+   Autoprism Hyundai / Autoprism Motors for Hyundai, Autoprism Electric (Ather Spaces) for Ather —
+   see src/oem)
 
    Same design language as the Manager login: one idea per card, one compact table that
    expands in place. The CEO sees every outlet of the group (River 100, Hyundai 36) and its people.
@@ -22,8 +27,13 @@ import { OEM, IS_HYUNDAI, VEHICLE, testNoun, testNounPlural, TestNoun, vehicleWo
 
    River output is frozen: every River seed and draw is kept in the same order, and every value
    that used to be a River literal now comes from OEM (src/oem/river.js holds the same numbers).
-   Hyundai-only paths (car sales mix by model × variant × colour, product mix) are gated on IS_HYUNDAI.
+   Multi-model paths (sales mix by model × variant × colour, product mix, stock by model) are gated on
+   MM (= IS_MULTI_MODEL: Hyundai and Ather); Hyundai output is unchanged by Ather's additions.
+   Ather-only (IS_ATHER): AtherStack Pro attach (per-variant price, included on the 450 Apex; the attach
+   rate is calibrated on the lead pool's `stackPro`), add-on attach per OEM.addOns item, Eight70 /
+   extended warranty as the two paid plans, e-scooter F&I parameters and a lead funnel at ≈ 13× retail.
    ================================================================================== */
+const MM = IS_MULTI_MODEL;
 
 const C = {
   bg: "#F3F4F9", card: "#FFFFFF", border: "#E7EAF3", borderStrong: "#D5DAE8",
@@ -88,25 +98,41 @@ const PERIOD_LINE = `Nov 2026 · MTD · day ${DAY} of ${MONTH_DAYS}`;
 const VARS = STOCK_VARIANTS, COLS = STOCK_COLOURS;
 const MODEL0 = OEM.models[0].name;
 const onRoad = (model, variant) => onRoadPrice(model, variant).total;
-const [V0, V1] = IS_HYUNDAI ? [null, null] : VARS;                    // River: 750W, 480W
+const [V0, V1] = MM ? [null, null] : VARS;                            // River: 750W, 480W
 const P750 = V0 && V0.exShowroom, P480 = V1 && V1.exShowroom;          // ex-showroom (River: after subsidy)
 const ONROAD_750 = V0 && onRoad(MODEL0, V0.key), ONROAD_480 = V1 && onRoad(MODEL0, V1.key);   // base for loan-to-value
 /* Protection plans: two paid tiers sold with the vehicle (River Care Plus Two / Plus Five;
-   Hyundai extended warranty 4th / 5th year). `rc` counts plans, `p5` the upper tier. */
+   Hyundai extended warranty 4th / 5th year; Ather Eight70 battery warranty / extended vehicle
+   warranty, looked up by the product `id`). `rc` counts plans, `p5` the second tier (`p2` the first). */
 const PLANS = OEM.protectionPlans;
 const [PLAN_A, PLAN_B] = IS_HYUNDAI ? [PLANS.find(p => p.key === "ew4"), PLANS.find(p => p.key === "ew5")]
+  : IS_ATHER ? [PLANS.find(p => p.id === "eight70"), PLANS.find(p => p.id === "ewv")]
   : [PLANS.find(p => p.key === "plus2"), PLANS.find(p => p.key === "plus5")];
 const RC_PLUS2 = PLAN_A.price, RC_PLUS5 = PLAN_B.price;
 const planShort = (p) => p.name.replace(/^Extended warranty/, "EW");          // "Plus Two" / "EW 4 yr"
-const PA_NAME = planShort(PLAN_A), PB_NAME = planShort(PLAN_B);
-const PLAN_FAMILY = IS_HYUNDAI ? "Ext. warranty" : PLAN_A.label.replace(" " + PLAN_A.name, "");   // "River Care"
-const PLAN_HEAD = IS_HYUNDAI ? ["Ext.", "warr. %"] : [PLAN_FAMILY.split(" ")[0], PLAN_FAMILY.split(" ").slice(1).join(" ") + " %"];
+const PA_NAME = planShort(PLAN_A), PB_NAME = IS_ATHER ? "Ext. warranty" : planShort(PLAN_B);   // Ather: "Eight70" / "Ext. warranty"
+const PLAN_FAMILY = IS_HYUNDAI ? "Ext. warranty" : IS_ATHER ? "Warranty plan" : PLAN_A.label.replace(" " + PLAN_A.name, "");   // "River Care"
+const PLAN_HEAD = IS_HYUNDAI ? ["Ext.", "warr. %"] : IS_ATHER ? ["Warr.", "plan %"] : [PLAN_FAMILY.split(" ")[0], PLAN_FAMILY.split(" ").slice(1).join(" ") + " %"];
+/* Ather add-ons. AtherStack Pro: price per model + variant (0 = included: 450 Apex). The CEO's attach
+   rate is anchored on the lead pool — the share of booked / retailed / delivered leads that took the
+   pack where it is optional — so the Board and the Telecaller / SE logins tell the same story. Items:
+   the add-ons from OEM.addOns that are billed with the scooter one by one (helmets, accessories, an
+   extra charger) — weights are demo assumptions; `riztaOnly` items fit the Rizta alone. */
+const SP_PRICE = IS_ATHER ? VARS.map(v => softwarePackPrice(v.model, v.variant) ?? 0) : null;
+const SP_LEAD_RATE = IS_ATHER ? (() => {
+  const closed = LEADS.filter(x => ["booking", "retailed", "delivered"].includes(x.stage) && softwarePackPrice(x.model, x.variant) > 0);
+  return closed.length ? closed.filter(x => x.stackPro).length / closed.length : 0.6;
+})() : null;
+const AO_ITEM_W = { halo: 9, halo_bit: 13, frunk: 14, boot_organiser: 9, body_guard: 17, back_rest: 10, seat_cover: 16, scooter_cover: 15, dot_charger: 6 };
+const AO_ITEMS = IS_ATHER ? ADD_ONS.filter(x => AO_ITEM_W[x.key] && !x.included && !x.recurring)
+  .map(x => ({ ...x, w: AO_ITEM_W[x.key], riztaOnly: /^Rizta /.test(x.label) })) : [];
+const AO_INS = IS_ATHER ? ADD_ONS.filter(x => x.group === "Insurance") : [];   // zero dep, RSA: sold with the policy
 const FORMAT_LABEL = (f) => OEM.network.formats[f]?.label || f;           // "Store" → "Showroom" (Hyundai)
 const VEH_S = (n) => vehicleWord(n);
 
 /* ---------------- Network: the group's outlets, as-is from the dataset ---------------- */
 const ZONE_LABEL = Object.fromEntries(ZONES.map(z => [z.key, z.label]));
-const STATE_ABBR = { Telangana: "TG", "Andhra Pradesh": "AP", Maharashtra: "MH", "Tamil Nadu": "TN", Karnataka: "KA" };
+const STATE_ABBR = { Telangana: "TG", "Andhra Pradesh": "AP", Maharashtra: "MH", "Tamil Nadu": "TN", Karnataka: "KA", Kerala: "KL" };
 const FORMAT_BASE = OEM.network.retailBase;   // mature monthly retail target
 const SE_RANGE = OEM.network.seRange;
 const ramp = (m) => (m < 0 ? 0 : Math.min(1, 0.6 + (0.4 * (m + 1)) / 12));
@@ -119,8 +145,17 @@ const LOCS = LOCATIONS.map(l => {
 const LOC_BY_ID = Object.fromEntries(LOCS.map(l => [l.id, l]));
 /* F&I and discount parameters per OEM. River: the numbers the River demo has always used.
    Hyundai (demo assumptions): new-car buyers mostly take dealer insurance; ~70–85% finance a car;
-   accessory bills of ₹9–23k; extended-warranty attach 20–50%; discounts ₹10–42k per car. */
-const FI_P = IS_HYUNDAI ? {
+   accessory bills of ₹9–23k; extended-warranty attach 20–50%; discounts ₹10–42k per car.
+   Ather (demo assumptions, e-scooter): dealer insurance on most scooters; ~45–75% take a loan (the
+   lead pool finances 58%); Eight70 / extended-warranty attach 22–47% (lead pool: 40% of closed
+   leads), Eight70 the bigger seller; discounts ₹1–4.5k (OEM.discount). The accessory bill is
+   built from the add-on items, so `bill` is not used. */
+const FI_P = IS_ATHER ? {
+  insLow: [0.86, 0.9], insHigh: [0.93, 0.98], any: [0.45, 0.74], share: [0.7, 0.92], inCap: 0.64,
+  acc: [0.45, 0.8], bill: [0, 0], rc: [0.22, 0.25], p5: [0.18, 0.38],
+  bands: { ins: [0.84, 0.99], any: [0.4, 0.78], inn: [0.62, 0.3, 0.95, 0.68], rc: [0.18, 0.52], acc: [0.4, 0.85], p5: [0.14, 0.42] },
+  disc: { base: 1700, metro: 500, age: 900, noise: 600, lo: 1000, hi: 4500 },
+} : IS_HYUNDAI ? {
   insLow: [0.8, 0.86], insHigh: [0.88, 0.96], any: [0.68, 0.85], share: [0.6, 0.86], inCap: 0.72,
   acc: [0.6, 0.92], bill: [9000, 14000], rc: [0.2, 0.3], p5: [0.25, 0.5],
   bands: { ins: [0.78, 0.98], any: [0.6, 0.9], inn: [0.55, 0.4, 0.92, 0.72], rc: [0.18, 0.55], acc: [0.55, 0.95], p5: [0.2, 0.55] },
@@ -180,6 +215,7 @@ const LAST = {
   Maharashtra: ["Patil", "Deshmukh", "Kulkarni", "Joshi", "Pawar", "Shinde", "Jadhav", "Gaikwad", "More"],
   "Tamil Nadu": ["Iyer", "Subramanian", "Krishnan", "Murugan", "Raman", "Pillai", "Selvam", "Natarajan"],
   Karnataka: ["Gowda", "Hegde", "Shetty", "Kamath", "Bhat", "Naik", "Rao", "Kulkarni"],
+  Kerala: ["Nair", "Menon", "Pillai", "Kurup", "Thomas", "Varghese", "Panicker", "Joseph"],
 };
 const personName = (state, seed) => {
   const r = rngFor("name:" + seed);
@@ -267,7 +303,9 @@ function nudge(A, T, plan) {
   return Math.max(0, A);
 }
 const KEYS = ["heads", "target", "retail", "book", "value",
-  "ins", "insPrem", "loans", "fin", "loanAmt", "loanRoad", "accBuy", "acc", "rc", "p2", "p5", "rcVal", "disc"];
+  "ins", "insPrem", "loans", "fin", "loanAmt", "loanRoad", "accBuy", "acc", "rc", "p2", "p5", "rcVal", "disc",
+  // Ather: AtherStack Pro paid / included (450 Apex) / ₹, and units per add-on item (`ao_<key>`).
+  ...(IS_ATHER ? ["sp", "spInc", "spVal", ...AO_ITEMS.map(x => "ao_" + x.key), ...AO_INS.map(x => "ao_" + x.key)] : [])];
 // Split an integer total across weights with a cap per part (part ≤ cap); integer parts that add back.
 function splitCap(total, weights, caps) {
   const out = weights.map(() => 0);
@@ -287,14 +325,15 @@ function within(n, rate, lo, hi) {
   return a <= b ? clamp(Math.round(n * rate), a, b) : Math.round(n * rate);
 }
 const METRO_CITIES = new Set(["Hyderabad", "Secunderabad", "Pune", "Chennai", "Bengaluru", "Mumbai", "Thane", "Navi Mumbai"]);
-/* ---------------- Hyundai: what each SE sold, by model × variant × colour (sample data) ----------------
+/* ---------------- Hyundai / Ather: what each SE sold, by model × variant × colour (sample data) ----------------
    Per SE (own seed "hmix:"), MTD retail is split across models (catalogue sales-mix weight × outlet
    tilt: metros lean Creta / Verna / Alcazar / EVs, districts Exter / Grand i10 Nios / Aura / Prime;
-   Ioniq 5 only at Flagships, Prime fleet models not at city showrooms), then each model's units across
+   Ioniq 5 only at Flagships, Prime fleet models not at city showrooms. Ather: metros lean 450X /
+   450S / 450 Apex, districts Rizta / Konarc; the 450 Apex is not sold at Compact Spaces (`notAt`)), then each model's units across
    its variants (catalogue weight), then each variant's units across the colours it is offered in
    (catalogue weight × outlet noise) — all with the unbiased splitter, so Σ lines = retail per SE.
    `sales[i]` = [[variant index in VARS, colour index in COLS, units], …]. River: null. */
-const HY = IS_HYUNDAI ? (() => {
+const HY = MM ? (() => {
   const M = OEM.models;
   const varIdx = new Map(VARS.map((v, i) => [v.key, i]));
   const colIdx = new Map(COLS.map((c, i) => [c, i]));
@@ -306,11 +345,14 @@ const HY = IS_HYUNDAI ? (() => {
   const fuel = spec.map(x => Math.max(0, FUELS.indexOf(x.fuel.split("/")[0].trim())));
   const auto = spec.map(x => (/^\s*\d?MT\s*$/.test(x.transmission) ? 0 : 1));
   const onroad = VARS.map(v => onRoad(v.model, v.variant));
-  const METRO_TILT = { Creta: 1.15, Verna: 1.25, Alcazar: 1.2, "Creta Electric": 1.5, "Ioniq 5": 1.6, "Creta N Line": 1.3, "i20 N Line": 1.3, "Venue N Line": 1.2 };
-  const TOWN_TILT = { Exter: 1.25, "Grand i10 Nios": 1.3, Aura: 1.25, "Prime HB": 1.4, "Prime SD": 1.4 };
+  const METRO_TILT = IS_ATHER ? { "450X": 1.3, "450S": 1.15, "450 Apex": 1.6 }
+    : { Creta: 1.15, Verna: 1.25, Alcazar: 1.2, "Creta Electric": 1.5, "Ioniq 5": 1.6, "Creta N Line": 1.3, "i20 N Line": 1.3, "Venue N Line": 1.2 };
+  const TOWN_TILT = IS_ATHER ? { Rizta: 1.12, Konarc: 1.25 }
+    : { Exter: 1.25, "Grand i10 Nios": 1.3, Aura: 1.25, "Prime HB": 1.4, "Prime SD": 1.4 };
   LOCS.forEach(l => {
     const q = rngFor("hmw:" + l.id), metro = METRO_CITIES.has(l.city);
     l.hyMW = M.map(m => {
+      if (m.notAt && m.notAt.includes(l.format)) return 0;
       if (m.name === "Ioniq 5" && l.format !== "Flagship") return 0;
       if (m.name.startsWith("Prime") && l.format === "Express") return 0;
       const t = metro ? METRO_TILT[m.name] || (TOWN_TILT[m.name] ? 0.85 : 1) : TOWN_TILT[m.name] || (METRO_TILT[m.name] ? 0.8 : 1);
@@ -365,7 +407,7 @@ const SE_ROWS = (() => {
       const retail = tA[k];
       const n = inL[k];
       let value, road;
-      if (IS_HYUNDAI) {
+      if (MM) {
         // Car value from the SE's model × variant mix; financed cars at the SE's average on-road price.
         const ln = HY.sales[i] = HY.gen(s, retail);
         value = ln.reduce((x, [v, , u]) => x + u * VARS[v].exShowroom, 0);
@@ -387,10 +429,39 @@ const SE_ROWS = (() => {
         rc: plans[k], p2, p5, rcVal: p2 * RC_PLUS2 + p5 * RC_PLUS5,
         disc: discs[k] * 10,
       };
+      if (IS_ATHER) Object.assign(rows[i], atherAddOns(s, HY.sales[i], accB[k], pol[k]));
     });
   });
   return rows;
 })();
+/* Ather, per SE (own seed "aao:"): AtherStack Pro on round(optional units × the SE's attach rate),
+   dealt across the SE's variants in proportion to units (capped, so a variant never has more packs than
+   scooters) and priced per variant; the 450 Apex counts as included. Accessory buyers (`accBuy`) take
+   1–2 items each — every item at most once per buyer, Rizta-only items within the SE's Rizta units —
+   and the accessory bill is Σ items × price, so ₹ adds back exactly. Zero dep / RSA ride on the
+   in-house policies. */
+function atherAddOns(s, lines, buyers, policies) {
+  const q = rngFor("aao:" + s.id), l = s.loc;
+  if (l.spRate == null) { const ql = rngFor("aao:" + l.id); l.spRate = SP_LEAD_RATE * rr(ql, 0.82, 1.18); l.itemsPer = rr(ql, 1.2, 1.6); }
+  const opt = lines.filter(([v]) => SP_PRICE[v] > 0);
+  const E = opt.reduce((x, [, , u]) => x + u, 0);
+  const rate = clamp(l.spRate * rr(q, 0.88, 1.12), 0.3, 0.92);
+  const sp = within(E, rate, 0.3, 0.92);
+  const part = splitCapR(sp, opt.map(([v, , u]) => u * (SP_PRICE[v] >= 16000 ? 1.15 : 1)), opt.map(([, , u]) => u), q);
+  const spVal = opt.reduce((x, [v], k) => x + part[k] * SP_PRICE[v], 0);
+  const spInc = lines.reduce((x, [v, , u]) => x + (SP_PRICE[v] === 0 ? u : 0), 0);
+  const rizta = lines.reduce((x, [v, , u]) => x + (VARS[v].model === "Rizta" ? u : 0), 0);
+  const items = buyers ? buyers + Math.round(buyers * (l.itemsPer - 1) * rr(q, 0.85, 1.15)) : 0;
+  const caps = AO_ITEMS.map(x => (x.riztaOnly ? Math.min(buyers, rizta) : buyers));
+  const n = splitCapR(Math.max(buyers, Math.min(items, caps.reduce((a, b) => a + b, 0))), AO_ITEMS.map(x => x.w * rr(q, 0.8, 1.2)), caps, q);
+  const ins = AO_INS.map(x => within(policies, (x.key === "rsa" ? 0.55 : 0.4) * rr(q, 0.8, 1.2), 0, 1));
+  return {
+    sp, spInc, spVal,
+    acc: AO_ITEMS.reduce((x, it, k) => x + n[k] * it.amount, 0),
+    ...Object.fromEntries(AO_ITEMS.map((x, k) => ["ao_" + x.key, n[k]])),
+    ...Object.fromEntries(AO_INS.map((x, k) => ["ao_" + x.key, ins[k]])),
+  };
+}
 function sumIdx(idx) {
   const o = {}; KEYS.forEach(k => { o[k] = 0; });
   for (let j = 0; j < idx.length; j++) { const r = SE_ROWS[idx[j]]; for (let k = 0; k < KEYS.length; k++) o[KEYS[k]] += r[KEYS[k]]; }
@@ -408,6 +479,11 @@ function derive(a) {
     accPct: div(a.accBuy, a.retail), accBill: div(a.acc, a.accBuy),
     rcPct: div(a.rc, a.retail), p5Sh: div(a.p5, a.rc),
     addPU: div(a.acc + a.rcVal, a.retail),
+    ...(IS_ATHER ? {
+      // AtherStack Pro: scooters sold with it (paid + included on the 450 Apex) ÷ units; avg ₹ per paid pack.
+      spAll: a.sp + a.spInc, spPct: div(a.sp + a.spInc, a.retail), spAvg: div(a.spVal, a.sp), p2Sh: div(a.p2, a.rc),
+      addPU: div(a.acc + a.rcVal + a.spVal, a.retail),
+    } : null),
   };
 }
 const AGG = new Map();
@@ -579,6 +655,8 @@ const LOST_AT = ["l0", "l1", "l2", "l3", "l4", "l5"];   // lost at: lead · atte
 const SRC_TILT = {
   "Walk-in": { mix: 26, cf: 1.16, lt: 0.8, metro: 0.8, town: 1.35, exp: 1.2 },
   "Website": { mix: 12, cf: 1.0, lt: 1.0, metro: 1.4, town: 0.85, flag: 1.15 },
+  "Ather website": { mix: 17, cf: 1.02, lt: 0.95, metro: 1.35, town: 0.85, flag: 1.15 },   // test-ride bookings
+  "Ather app": { mix: 8, cf: 1.1, lt: 0.9, metro: 1.4, town: 0.8 },
   "Hyundai Click to Buy": { mix: 7, cf: 1.04, lt: 0.95, metro: 1.4, town: 0.8 },
   "Referral": { mix: 9, cf: 1.14, lt: 0.8, metro: 1, town: 1.1 },
   "BikeDekho": { mix: 8, cf: 0.97, lt: 1.0, metro: 1.3, town: 0.9 },
@@ -613,18 +691,22 @@ const REASON_BY_STAGE = [
   [18, 26, 24, 4, 10, 0, 8, 8, 2],      // test ride / drive, no booking
   [0, 15, 40, 0, 30, 0, 10, 0, 5],      // booking cancelled
 ].map(row => row.map((w, k) => (REASON_DEFS[k].key === "wait" ? w * WAIT_W : w)).filter((_, k) => REASON_ON[k]));
-// Lost-to-competitor brands (sample mix). River keeps its scooter list; Hyundai uses OEM.competitorBrands.
+// Lost-to-competitor brands (sample mix). River keeps its scooter list; Hyundai and Ather use
+// OEM.competitorBrands (Ather: TVS iQube and Bajaj Chetak lead, then Ola, Hero Vida, River).
 const CMP_MIX = IS_HYUNDAI
   ? { "Maruti Suzuki": 31, "Tata Motors": 20, "Mahindra": 15, "Kia": 16, "Toyota": 8, "Honda": 5 }
+  : IS_ATHER ? { TVS: 31, Bajaj: 25, "Ola Electric": 19, "Hero Vida": 11, River: 7 }
   : null;
-const COMPETITORS = IS_HYUNDAI
+const COMPETITORS = CMP_MIX
   ? [...OEM.competitorBrands.map(name => ({ name, mix: CMP_MIX[name] || 5 })), { name: "Other", mix: 5 }]
   : [
     { name: "Ather", mix: 34 }, { name: "Ola Electric", mix: 24 }, { name: "TVS iQube", mix: 18 },
     { name: "Bajaj Chetak", mix: 13 }, { name: "Hero Vida", mix: 6 }, { name: "Other", mix: 5 },
   ];
 // Hyundai: a car enquiry that gets through is a little likelier to be interested (leads ≈ 14× retail).
-const FN_PI = IS_HYUNDAI ? 1.2 : 1;
+// Ather: most leads are test-ride bookings from the Ather website / app, so interest runs higher too —
+// leads ≈ 13× retail, inside OEM.network.leadsPerRetail (10–15×).
+const FN_PI = IS_HYUNDAI ? 1.2 : IS_ATHER ? 1.3 : 1;
 const NSRC = FN_SRC.length, NRSN = LOST_REASONS.length, NCMP = COMPETITORS.length;
 const FN_SERIES = STAGES.length + LOST_AT.length;                  // 13 daily series
 const FN_KEYS = [...STAGES, ...LOST_AT, ...LOST_REASONS.map(r => r.key), ...COMPETITORS.map((_, i) => "c" + i)];
@@ -659,7 +741,8 @@ const FN_PREF = new Int32Array(FN_SERIES * NSE * FN_NP);
       * (c.name === "Bajaj Chetak" && l.state === "Maharashtra" ? 1.5 : 1)
       * (c.name === "TVS iQube" && !metro ? 1.3 : 1)
       * (c.name === "Maruti Suzuki" && !metro ? 1.3 : 1) * (c.name === "Kia" && metro ? 1.2 : 1)
-      * (c.name === "Toyota" && l.state === "Karnataka" ? 1.4 : 1));
+      * (c.name === "Toyota" && l.state === "Karnataka" ? 1.4 : 1)
+      * (c.name === "TVS" && l.state === "Tamil Nadu" ? 1.4 : 1) * (c.name === "River" && l.city === "Bengaluru" ? 1.5 : 1));
     // Retail per SE for the months before November (Nov is the Board's MTD, per SE).
     const monthR = {};
     months.forEach(([y, m]) => {
@@ -791,14 +874,17 @@ function fnAggFor(a, b) {
    range of 2.9–7.5%, EV margins lower; Hyundai 4.0%: FADA's ≈ 3–5% for passenger vehicles).
    The other payout defaults are demo assumptions per OEM (car loans pay a lower % but a bigger
    file fee; car accessories / extended warranties carry a little more margin). */
+// Ather (demo assumptions): dealer margin OEM.dealerMarginPct (5.0%), River's F&I payouts, and a
+// 10% share of the AtherStack Pro price (`sp`) — a software pack billed with the scooter.
 const DEFAULT_RATES = IS_HYUNDAI
   ? { vm: OEM.dealerMarginPct, ins: 15, pay: 1, file: 1500, acc: 30, rc: 25 }
+  : IS_ATHER ? { vm: OEM.dealerMarginPct, ins: 15, pay: 1.5, file: 750, acc: 25, rc: 20, sp: 10 }
   : { vm: OEM.dealerMarginPct, ins: 15, pay: 1.5, file: 750, acc: 25, rc: 20 };
 function withIncome(a, R) {
   const incVeh = (a.value * R.vm) / 100 - a.disc;
   const incIns = (a.insPrem * R.ins) / 100;
   const incFin = (a.loanAmt * R.pay) / 100 + R.file * a.fin;
-  const incAdd = (a.acc * R.acc) / 100 + (a.rcVal * R.rc) / 100;
+  const incAdd = (a.acc * R.acc) / 100 + (a.rcVal * R.rc) / 100 + (IS_ATHER ? (a.spVal * R.sp) / 100 : 0);
   const incTot = incVeh + incIns + incFin + incAdd;
   return { ...a, incVeh, incIns, incFin, incAdd, incTot,
     vehPV: div(incVeh, a.retail), discPV: div(a.disc, a.retail),
@@ -846,7 +932,7 @@ function colourTilt(l, ci) {
 const PM_KEYS = ["u", "v750", "v480", "p2a", "p5a", "p2b", "p5b", "k0", "k1", "k2", "k3", "k4",
   "a0", "a1", "a2", "a3", "a4", "b0", "b1", "b2", "b3", "b4"];   // a/b = 750W / 480W units by colour
 const PM_ROWS = new Array(SES.length);
-if (!IS_HYUNDAI) (() => {
+if (!MM) (() => {
   const noise = new Map(LOCS.map(l => { const q = rngFor("pmc:" + l.id); return [l.id, COLS.map(() => rr(q, 0.85, 1.15))]; }));
   const outletW = (l, base) => base.map((b, ci) => b * colourTilt(l, ci) * noise.get(l.id)[ci]);
   const S = PM_COLOUR_TARGET.reduce((a, b) => a + b, 0);
@@ -917,6 +1003,11 @@ function hpmOf(t) {
     });
   });
   o = { u, p2, p5, plan: p2 + p5, planPct: div(p2 + p5, u), p5Pct: div(p5, u), auto: au, autoPct: div(au, u) };
+  if (IS_ATHER) {
+    // AtherStack Pro (paid + included on the 450 Apex), the same numbers as Add-ons.
+    let sp = 0; t.ses.forEach(i => { sp += SE_ROWS[i].sp + SE_ROWS[i].spInc; });
+    Object.assign(o, { sp, spPct: div(sp, u), p2Pct: div(p2, u) });
+  }
   fu.forEach((n, j) => { o["f" + j] = n; o["fs" + j] = div(n, u); });
   const hide = (k, v) => Object.defineProperty(o, k, { value: v, enumerable: false });
   hide("mod", mod); hide("vr", vr); hide("col", col);
@@ -937,7 +1028,7 @@ function hpmOf(t) {
   PM_AGG.set(t.key, o);
   return o;
 }
-const pmOf = IS_HYUNDAI ? hpmOf : rpmOf;
+const pmOf = MM ? hpmOf : rpmOf;
 
 /* ---------------- The two trees ----------------
    A tree node: { key, name, kind, ses (SE indexes), locIds, kids() }. Children are built
@@ -1310,8 +1401,15 @@ const FINC_COLS = [
     cell: (a) => top2(lakh(a.loanAvg), grey(`${pctS(a.ltv)} LTV`), rsTone(a.loanAvg, G.loanAvg, a.retail, a.fin)) },
   { key: "loans", label: "Loans", w: 46, align: "right", sort: (a) => a.fin, cell: (a) => top2(nIN(a.fin), null) },
 ];
-// Finance · Add-ons (revenue, not margin).
-const ADDON_COLS = [
+// Finance · Add-ons (revenue, not margin). Ather: accessory attach (avg bill under it), AtherStack Pro
+// attach, Eight70 / extended-warranty attach (Eight70's share under it), add-on ₹ per scooter.
+const ADDON_COLS = IS_ATHER ? [
+  rateCol("acc", "Acc %", 44, "accPct", (a) => rs(a.accBill)),
+  rateCol("sp", two("Stack", "Pro %"), 50, "spPct"),
+  rateCol("rc", two(...PLAN_HEAD), 54, "rcPct", (a) => `${pctS(a.p2Sh)} ${PA_NAME}`),
+  { key: "pu", label: two("Add-ons", "₹/unit"), w: 52, align: "right", sort: (a) => a.addPU,
+    cell: (a) => top2(rs(a.addPU), null, rsTone(a.addPU, G.addPU, a.retail)) },
+] : [
   rateCol("acc", "Acc %", 38, "accPct"),
   { key: "bill", label: two("Avg acc", "bill"), w: HW(50, 54), sort: (a) => a.accBill,
     cell: (a) => top2(rs(a.accBill), null, rsTone(a.accBill, G.accBill, a.retail, a.accBuy)) },
@@ -1677,7 +1775,13 @@ const FIN = {
   },
   addons: {
     label: "Add-ons", title: "Add-ons", Icon: ShoppingBag, hint: FI_HINT, cols: () => ADDON_COLS,
-    summary: (g) => [
+    extra: IS_ATHER ? () => <AddonCard /> : null,
+    summary: IS_ATHER ? (g) => [
+      ["AtherStack Pro attach", pctS(g.spPct), `${nIN(g.spAll)} of ${nIN(g.retail)} ${VEH_S(g.retail)} · avg ${rs(g.spAvg)} paid`],
+      [`Add-ons / ${VEHICLE}`, rs(g.addPU), "Stack Pro + warranty + accessories"],
+      [`${PLAN_FAMILY} attach`, pctS(g.rcPct), `${PA_NAME} ${nIN(g.p2)} · ${PB_NAME} ${nIN(g.p5)}`],
+      ["Accessory attach", pctS(g.accPct), `avg bill ${rs(g.accBill)}`],
+    ] : (g) => [
       [`Add-ons / ${VEHICLE}`, rs(g.addPU), `acc + ${PLAN_FAMILY}`],
       ["Accessory attach", pctS(g.accPct), `avg bill ${rs(g.accBill)}`],
       [`${PLAN_FAMILY} attach`, pctS(g.rcPct), `${pctS(g.p5Sh)} ${PB_NAME}`],
@@ -1710,7 +1814,7 @@ function FinanceScreen({ which, open, rates, embedded }) {
       <TreeCard title={d.title} Icon={d.Icon} testid={`fin-${which}`} cols={cols} open={open} mode={mode} setMode={setMode} top={top}
         defSort={{ key: "name", dir: "desc" }} hintPeople={d.hint} hintLoc={d.hint} agg={agg} fi />
   );
-  const split = d.split ? <SplitCard kind={d.split} /> : null;
+  const split = d.split ? <SplitCard kind={d.split} /> : d.extra ? d.extra() : null;
   if (embedded) return <>{card}{split}</>;
   return (
     <div style={{ padding: "14px 14px 90px" }}>
@@ -1729,6 +1833,7 @@ const SPLIT_DEF = {
     hint: "Share of in-house policies by insurer. Tap a header to sort." },
   fin: { title: "Finance partners", Icon: Landmark, count: "Loans", avgLabel: two("Avg", "loan"), avg: lakh, word: "lender",
     note: IS_HYUNDAI ? "Sample lender mix · shares are demo assumptions"
+      : IS_ATHER ? "Lenders on Ather's finance page and 2W NBFCs · shares are demo assumptions"
       : `Lenders: ${LENDERS.find(x => x.anchor).name.split(" ")[0]} and its reported co-lending partners · shares are sample data`,
     hint: "Share of in-house loans by lender. Tap a header to sort." },
 };
@@ -1807,6 +1912,86 @@ function SplitCard({ kind, scope: fixed, compact }) {
   );
 }
 
+/* ---------------- Ather: add-on attach by item (OEM.addOns) ----------------
+   One row per add-on, in OEM.addOns order: units sold with the scooter MTD, attach = units ÷ scooters
+   retailed, and ₹. The billed rows (AtherStack Pro, Eight70, extended warranty, charger, helmets,
+   accessories) add up to the scope's add-on ₹ (= Add-ons ₹/unit × units). Included (home charger) and
+   pay-later items (Ather Grid, Connect renewal) carry no ₹; zero dep / RSA are counted on in-house
+   policies and are part of the premium. Scope = group, a state or a city, as in the partner split. */
+const AO_COLS = [
+  { key: "att", label: "Attach", w: 50 },
+  { key: "n", label: "Units", w: 46 },
+  { key: "amt", label: "₹ MTD", w: 58, align: "right" },
+];
+const SP_RANGE = IS_ATHER ? (() => { const p = SP_PRICE.filter(x => x > 0); return `₹${Math.min(...p) / 1000}–${Math.max(...p) / 1000}k`; })() : null;
+function addonRows(a) {
+  return ADD_ONS.map(x => {
+    let n = null, amt = null, note = null;
+    if (x.key === "stack_pro") { n = a.sp + a.spInc; amt = a.spVal; note = `${SP_RANGE} by variant · ${nIN(a.spInc)} incl. on 450 Apex`; }
+    else if (x.key === PLAN_A.id) { n = a.p2; amt = a.p2 * RC_PLUS2; }
+    else if (x.key === PLAN_B.id) { n = a.p5; amt = a.p5 * RC_PLUS5; }
+    else if (x.included) { n = a.retail; note = "Included with every scooter"; }
+    else if (x.recurring) note = x.key === "grid" ? "Pay per minute after delivery" : "After the 3 free years · price not published";
+    else if (a["ao_" + x.key] != null) { n = a["ao_" + x.key]; amt = x.group === "Insurance" ? null : n * x.amount; }
+    if (x.group === "Insurance") note = `${pctS(div(n, a.ins))} of in-house policies · in the premium`;
+    return { ...x, n, amt, att: n == null ? null : div(n, a.retail), note: note || (x.amount ? `${rs(x.amount)} each${x.approx ? " (approx.)" : ""}` : "") };
+  });
+}
+function AddonCard() {
+  const [scopeKey, setScopeKey] = useState(LOC_ROOT.key);
+  const scope = SCOPE_BY_KEY[scopeKey];
+  const a = aggOf(scope);
+  const rows = addonRows(a);
+  const billed = rows.reduce((x, r) => x + (r.amt || 0), 0);
+  const cellW = (c) => ({ width: c.w, flexShrink: 0, textAlign: c.align || "center", paddingRight: c.align === "right" ? 4 : 0 });
+  const groups = [...new Set(rows.map(r => r.group))];
+  return (
+    <Card style={TABLE_CARD} data-testid="addon-items" data-scope={scope.key} data-billed={billed} data-addval={a.acc + a.rcVal + a.spVal}>
+      <CardHead Icon={ShoppingBag} title="Add-on attach by item" testid="addon-items-title"
+        hint={`Units sold with the ${VEHICLE} MTD ÷ ${VEHICLE}s retailed. ₹ = billed with the ${VEHICLE}.`} />
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 4px 9px" }}>
+        <span style={{ fontFamily: F, fontSize: 11, color: C.faint }}>Showing:</span>
+        <select data-testid="addon-items-scope" aria-label="Add-on scope" value={scopeKey} onChange={e => setScopeKey(e.target.value)} style={{ ...selectStyle, maxWidth: 200 }}>
+          {SCOPES.map(x => <option key={x.t.key} value={x.t.key}>{x.label}</option>)}
+        </select>
+      </div>
+      <TreeHead cols={AO_COLS} />
+      <div data-testid="addon-total" style={{ display: "flex", alignItems: "center", minHeight: 44, borderBottom: `1px solid ${C.border}`, background: DEPTH_BG[0], borderLeft: `3px solid ${C.ink}` }}>
+        <span style={{ flex: 1, minWidth: 0, padding: "0 8px 0 6px" }}>
+          <span style={{ display: "block", fontFamily: F, fontSize: 12.5, fontWeight: 800, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{scope.name}</span>
+          <span style={{ display: "block", fontFamily: F, fontSize: 10, color: C.faint, marginTop: 1 }}>{nIN(a.retail)} {VEH_S(a.retail)} · {rs(a.addPU)} add-ons / {VEHICLE}</span>
+        </span>
+        <span style={cellW(AO_COLS[0])} />
+        <span style={cellW(AO_COLS[1])}>{num(nIN(a.retail), true)}</span>
+        <span style={cellW(AO_COLS[2])}><span style={{ fontFamily: F, fontSize: 11.5, fontWeight: 800, color: C.ink, whiteSpace: "nowrap" }}>{inr(billed)}</span></span>
+      </div>
+      {groups.map(gname => (
+        <React.Fragment key={gname}>
+          <div style={{ fontFamily: F, fontSize: 9, fontWeight: 800, color: C.sub, textTransform: "uppercase", letterSpacing: 0.3, padding: "9px 6px 4px", borderBottom: `1px solid ${C.border}` }}>{gname}</div>
+          {rows.filter(r => r.group === gname).map(r => (
+            <div key={r.key} data-testid="addon-row" data-key={r.key} data-n={r.n ?? ""} data-amt={r.amt ?? ""}
+              style={{ display: "flex", alignItems: "center", minHeight: 42, borderBottom: `1px solid ${C.border}`, borderLeft: "3px solid transparent" }}>
+              <span style={{ flex: 1, minWidth: 0, padding: "0 8px 0 6px" }}>
+                <span style={{ display: "block", fontFamily: F, fontSize: 12, fontWeight: 700, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
+                <span style={{ display: "block", fontFamily: F, fontSize: 9.5, color: C.faint, marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.note}</span>
+                {r.att != null && (
+                  <span style={{ display: "block", position: "relative", height: 3, borderRadius: 999, background: "#ECEEF4", marginTop: 4 }}>
+                    <span style={{ position: "absolute", left: 0, top: 0, bottom: 0, borderRadius: 999, background: C.primary, width: `${clamp(r.att * 100, 0, 100)}%` }} />
+                  </span>
+                )}
+              </span>
+              <span style={cellW(AO_COLS[0])}>{r.n == null ? <span style={{ fontFamily: F, fontSize: 11, color: C.faint }}>—</span> : num(pctS(r.att), true, 12)}</span>
+              <span style={cellW(AO_COLS[1])}>{r.n == null ? null : num(nIN(r.n), false, 12)}</span>
+              <span style={cellW(AO_COLS[2])}><span style={{ fontFamily: F, fontSize: 11, fontWeight: 600, color: r.amt ? C.sub : C.faint, whiteSpace: "nowrap" }}>{r.amt == null ? "—" : inr(r.amt)}</span></span>
+            </div>
+          ))}
+        </React.Fragment>
+      ))}
+      <div style={{ fontFamily: F, fontSize: 10, color: C.faint, padding: "8px 4px 0", lineHeight: 1.4 }}>Sample data · prices from the {OEM.brand} add-on list; "approx." = price not published</div>
+    </Card>
+  );
+}
+
 /* ============================ STOCK ============================ */
 function StockScreen({ open, embedded }) {
   const [ex, toggle] = useExpanded([LOC_ROOT.key]);
@@ -1830,16 +2015,18 @@ function StockScreen({ open, embedded }) {
 const COLOUR_OBJ = new Map();
 OEM.models.forEach(m => m.colours.forEach(c => { if (!COLOUR_OBJ.has(c.name)) COLOUR_OBJ.set(c.name, c); }));
 function colourShort(name) {
-  if (!IS_HYUNDAI) return name.split(" ").slice(-1)[0];
-  const dt = / with .* Roof$/.test(name) || / \/ /.test(name);
-  const base = name.replace(/ with .* Roof$/, "").replace(/ \/ .*$/, "").replace(/ Matte$/, " mt");
+  if (!MM) return name.split(" ").slice(-1)[0];
+  // Ather: "Pangong Blue Duo" / "Quartz White with Blue" are dual-tones, "… Super Matte" a matte.
+  const dt = IS_ATHER ? / Duo$| with /.test(name) : / with .* Roof$/.test(name) || / \/ /.test(name);
+  const base = IS_ATHER ? name.replace(/ with .*$/, "").replace(/ Duo$/, "").replace(/ Super Matte$/, " mt")
+    : name.replace(/ with .* Roof$/, "").replace(/ \/ .*$/, "").replace(/ Matte$/, " mt");
   const w = base.split(" ");
   return w.length > 1 ? two(w[0], w.slice(1).join(" ") + (dt ? " DT" : "")) : base + (dt ? " DT" : "");
 }
 const SWATCH = Object.fromEntries(COLS.map(c => [c, [colourShort(c), COLOUR_OBJ.get(c)?.hex || "#9AA0AE"]]));
 const swatchBg = (c) => (COLOUR_OBJ.get(c)?.dualTone ? `linear-gradient(180deg, #1F2023 0 38%, ${SWATCH[c][1]} 38%)` : SWATCH[c][1]);
 function StockCard({ id }) {
-  if (IS_HYUNDAI) return <HyStockCard id={id} />;
+  if (MM) return <HyStockCard id={id} />;
   const s = stockFor(id);
   const units = (v, c) => { const l = s.lines.find(x => x.variant === v && x.colour === c); return l ? l.units : 0; };
   const age = [0, 1, 2, 3].map(b => s.lines.reduce((x, l) => x + l.buckets[b], 0));
@@ -1880,7 +2067,13 @@ function StockCard({ id }) {
     </Card>
   );
 }
-/* Hyundai: one row per model in stock (units, variants and colours stocked, 90+ aged), biggest first. */
+/* Hyundai / Ather: one row per model in stock (units, variants and colours stocked, 90+ aged), biggest first. */
+// A model launched this year (Ather Konarc) carries a small "New" tag wherever a model list is shown.
+const isNewModel = (name) => !!findModel(name)?.isNew;
+const NewTag = ({ name }) => (isNewModel(name) ? (
+  <span data-testid="new-tag" style={{ display: "inline-block", flexShrink: 0, fontFamily: F, fontSize: 8, fontWeight: 800, lineHeight: 1, padding: "2px 4px",
+    borderRadius: 999, color: C.primary, background: C.primarySoft, marginLeft: 4, verticalAlign: "middle", letterSpacing: 0 }}>New</span>
+) : null);
 function HyStockCard({ id }) {
   const s = stockFor(id);
   const by = new Map();
@@ -1908,7 +2101,7 @@ function HyStockCard({ id }) {
         return (
           <div key={m.model} data-testid="outlet-stock-row" data-model={m.model} data-units={m.units} style={{ ...grid, padding: "8px 4px", borderBottom: `1px solid ${C.border}` }}>
             <span style={{ minWidth: 0 }}>
-              <span style={{ display: "block", fontFamily: F, fontSize: 12, fontWeight: 700, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.model}</span>
+              <span style={{ display: "block", fontFamily: F, fontSize: 12, fontWeight: 700, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.model}<NewTag name={m.model} /></span>
               <span style={{ display: "flex", alignItems: "center", gap: 3, marginTop: 3 }}>
                 {top.map(([c]) => <Dot key={c} c={c} size={8} />)}
                 {m.cols.size > top.length && <span style={{ fontFamily: F, fontSize: 9, color: C.faint }}>+{m.cols.size - top.length}</span>}
@@ -1940,12 +2133,12 @@ function HyStockCard({ id }) {
    split table (People ⇄ Locations) with Variant | Colour column sets. */
 const AMBER_TXT = "#B45309";
 const GPM = pmOf(LOC_ROOT);
-const PM_VIEWS = IS_HYUNDAI ? [["model", "Model"], ["variant", "Variant"], ["colour", "Colour"]] : [["variant", "Variant"], ["colour", "Colour"]];
+const PM_VIEWS = MM ? [["model", "Model"], ["variant", "Variant"], ["colour", "Colour"]] : [["variant", "Variant"], ["colour", "Colour"]];
 const pmShareCol = (key, label, n, sh, w, align) => ({ key, label, w, align, sort: (a) => a[sh],
   cell: (a) => top2(nIN(a[n]), grey(pctS(a[sh])), rateTone(a[sh], GPM[sh], a.u), 12) });
 const pmUnitsCol = (w) => ({ key: "u", label: "Units", w, sort: (a) => a.u,
   cell: (a) => top2(nIN(a.u), a.stock != null ? grey(`stock ${nIN(a.stock)}`) : null, C.ink, 12) });
-const PM_VAR_COLS = IS_HYUNDAI ? null : [
+const PM_VAR_COLS = MM ? null : [
   pmUnitsCol(48),
   pmShareCol("a", V0.key, "v750", "sh750", 46),
   pmShareCol("b", V1.key, "v480", "sh480", 46),
@@ -1955,7 +2148,7 @@ const PM_VAR_COLS = IS_HYUNDAI ? null : [
 const Dot = ({ c, size = 9 }) => <span style={{ display: "inline-block", width: size, height: size, borderRadius: "50%", flexShrink: 0,
   background: swatchBg(c), border: `1px solid ${C.borderStrong}`, boxSizing: "border-box" }} />;
 const dotLabel = (c) => <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: 3 }}><Dot c={c} />{SWATCH[c][0]}</span>;
-const PM_COL_COLS = IS_HYUNDAI ? null : [
+const PM_COL_COLS = MM ? null : [
   pmUnitsCol(52),
   ...COLS.map((c, ci) => pmShareCol("k" + ci, dotLabel(c), "k" + ci, "ks" + ci, 54)),
 ];
@@ -1977,7 +2170,7 @@ function quantile(xs, q) {
   return i + 1 < s.length ? s[i] + (s[i + 1] - s[i]) * (p - i) : s[i];
 }
 function movementOf(a, view) {
-  if (IS_HYUNDAI) return hyMovementOf(a, view);
+  if (MM) return hyMovementOf(a, view);
   let rows;
   if (view === "variant") {
     rows = VARS.map((v, vi) => {
@@ -2047,10 +2240,11 @@ function MovementTable({ a, view, sort, onSort, label }) {
   };
   const nameCell = (r, strong, sub, barW, indent, chip) => (
     <span style={{ flex: 1, minWidth: 0, padding: `0 6px 0 ${indent ? 18 : 6}px` }}>
-      <span style={{ display: "flex", alignItems: "center", flexWrap: IS_HYUNDAI && r.dot ? "nowrap" : "wrap", columnGap: 4, rowGap: 2, minWidth: 0 }}>
+      <span style={{ display: "flex", alignItems: "center", flexWrap: MM && r.dot ? "nowrap" : "wrap", columnGap: 4, rowGap: 2, minWidth: 0 }}>
         {r.dot && <Dot c={r.dot} size={9} />}
         <span style={{ fontFamily: F, fontSize: indent ? 11.5 : 12.5, fontWeight: strong ? 800 : indent ? 500 : 700, color: indent ? C.sub : C.ink,
-          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...(IS_HYUNDAI && r.dot ? { minWidth: 0, flexShrink: 1 } : null) }}>{r.name}</span>
+          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...(MM && r.dot ? { minWidth: 0, flexShrink: 1 } : null) }}>{r.name}</span>
+        {r.kind === "model" && <NewTag name={r.name} />}
         {chip}
       </span>
       {sub != null && <span style={{ display: "block", fontFamily: F, fontSize: 9.5, color: C.faint, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub}</span>}
@@ -2116,7 +2310,7 @@ function MovementTable({ a, view, sort, onSort, label }) {
   );
 }
 function MixSummary({ a }) {
-  if (IS_HYUNDAI) return <HyMixSummary a={a} />;
+  if (MM) return <HyMixSummary a={a} />;
   const topV = a.v750 >= a.v480 ? [V0.key, a.sh750] : [V1.key, a.sh480];
   const ci = COLS.reduce((x, _, i) => (a["k" + i] > a["k" + x] ? i : x), 0);
   const slow = slowCombos(a);
@@ -2146,20 +2340,20 @@ function MixCard({ view, setView, fixed }) {
       <CardHead Icon={Package} title="Product mix & stock movement" testid={fixed ? "outlet-mix-title" : "pm-mix-title"}
         hint={fixed ? "This outlet: sold MTD vs stock today. Fast mover: under 14 days of cover · Slow: over 45 days." : MV_HINT} />
       {!fixed && (
-        <div style={IS_HYUNDAI ? { display: "flex", alignItems: "center", gap: 6, padding: "0 4px 10px", flexWrap: "wrap", rowGap: 8 }
+        <div style={MM ? { display: "flex", alignItems: "center", gap: 6, padding: "0 4px 10px", flexWrap: "wrap", rowGap: 8 }
           : { display: "flex", alignItems: "center", gap: 6, padding: "0 4px 10px" }}>
           <span style={{ fontFamily: F, fontSize: 11, color: C.faint }}>Showing:</span>
           <select data-testid="pm-mix-scope" aria-label="Product mix scope" value={scopeKey} onChange={e => setScopeKey(e.target.value)} style={selectStyle}>
             {SCOPES.map(x => <option key={x.t.key} value={x.t.key}>{x.label}</option>)}
           </select>
-          <span style={{ flex: IS_HYUNDAI ? "1 0 auto" : 1 }} />
+          <span style={{ flex: MM ? "1 0 auto" : 1 }} />
           <Seg value={view} onChange={setView} opts={PM_VIEWS} testid="pm-mix-view" />
         </div>
       )}
       <MixSummary a={a} />
       {fixed ? (
         <>
-          <MovementTable a={a} view="variant" sort={sort} onSort={onSort} label={IS_HYUNDAI ? "Model · variant" : "Variant"} />
+          <MovementTable a={a} view="variant" sort={sort} onSort={onSort} label={MM ? "Model · variant" : "Variant"} />
           <div style={{ height: 10 }} />
           <MovementTable a={a} view="colour" sort={sort} onSort={onSort} label="Colour" />
         </>
@@ -2218,19 +2412,31 @@ function PmTable({ view, setView, open }) {
    · sales split table: Model (top 5 models + Other), Variant (fuel and gearbox mix + plan attach),
      Colour (top 6 colours + Other) — all scroll sideways inside the card.
    Folded rows are sums of what they fold, so Σ rows = the scope total in every view. */
-const HY_TOP_M = IS_HYUNDAI ? GPM.mod.map((n, i) => [n, i]).sort((x, y) => y[0] - x[0]).slice(0, 5).map(([, i]) => i) : null;
-const HY_TOP_C = IS_HYUNDAI ? GPM.col.map((n, i) => [n, i]).sort((x, y) => y[0] - x[0]).slice(0, 6).map(([, i]) => i) : null;
+const HY_TOP_M = MM ? GPM.mod.map((n, i) => [n, i]).sort((x, y) => y[0] - x[0]).slice(0, 5).map(([, i]) => i) : null;
+const HY_TOP_C = MM ? GPM.col.map((n, i) => [n, i]).sort((x, y) => y[0] - x[0]).slice(0, 6).map(([, i]) => i) : null;
 const words2 = (name) => { const w = name.split(" "); return w.length > 1 ? two(w.slice(0, -1).join(" "), w[w.length - 1]) : name; };
 const hyCol = (key, label, w, nf) => ({ key, label, w, sort: (a) => div(nf(a), a.u),
   cell: (a) => top2(nIN(nf(a)), grey(pctS(div(nf(a), a.u))), rateTone(div(nf(a), a.u), div(nf(GPM), GPM.u), a.u), 12) });
 const sumAt = (arr, idx) => idx.reduce((x, i) => x + arr[i], 0);
-const PMH_COLS = IS_HYUNDAI ? {
+// Ather: 5 models — all of them get a column (no "Other models"); the variant view shows the top 6
+// model + variant combos (of 11), the rest as Other, then AtherStack Pro and warranty-plan attach.
+const HY_TOP_V = IS_ATHER ? GPM.vr.map((n, i) => [n, i]).sort((x, y) => y[0] - x[0]).slice(0, 6).map(([, i]) => i) : null;
+const modelHead = (name) => (isNewModel(name) ? two(name, <span style={{ color: C.primary }}>New</span>) : words2(name));
+const PMH_COLS = MM ? {
   model: [
     pmUnitsCol(52),
-    ...HY_TOP_M.map(mi => hyCol("m" + mi, words2(HY.M[mi].name), 58, (a) => a.mod[mi])),
-    hyCol("mo", two("Other", "models"), 58, (a) => a.u - sumAt(a.mod, HY_TOP_M)),
+    ...HY_TOP_M.map(mi => hyCol("m" + mi, modelHead(HY.M[mi].name), 58, (a) => a.mod[mi])),
+    ...(HY.NM > HY_TOP_M.length ? [hyCol("mo", two("Other", "models"), 58, (a) => a.u - sumAt(a.mod, HY_TOP_M))] : []),
   ],
-  variant: [
+  variant: IS_ATHER ? [
+    pmUnitsCol(52),
+    ...HY_TOP_V.map(vi => hyCol("v" + vi, two(VARS[vi].model, VARS[vi].variant), 62, (a) => a.vr[vi])),
+    hyCol("vo", two("Other", "variants"), 58, (a) => a.u - sumAt(a.vr, HY_TOP_V)),
+    { key: "sp", label: two("Stack", "Pro %"), w: 52, sort: (a) => a.spPct,
+      cell: (a) => top2(pctS(a.spPct), grey(`${nIN(a.sp)} units`), rateTone(a.spPct, GPM.spPct, a.u), 12) },
+    { key: "pl", label: two("With", "plan %"), w: 56, sort: (a) => a.planPct,
+      cell: (a) => top2(pctS(a.planPct), grey(`Eight70 ${pctS(a.p2Pct)}`), rateTone(a.planPct, GPM.planPct, a.u), 12) },
+  ] : [
     pmUnitsCol(52),
     ...FUEL_LABEL.map((f, j) => (GPM["f" + j] > 0 ? hyCol("f" + j, f, 52, (a) => a["f" + j]) : null)).filter(Boolean),
     { key: "at", label: two("Auto-", "matic"), w: 54, sort: (a) => a.autoPct,
@@ -2245,8 +2451,10 @@ const PMH_COLS = IS_HYUNDAI ? {
   ],
 } : null;
 const PMH_HINT = {
-  model: "MTD retail by model — the top 5, the rest in Other (grey = % of units). Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.",
-  variant: `MTD retail by fuel and gearbox (grey = % of units); With plan = ${PA_NAME} + ${PB_NAME}. Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.`,
+  model: IS_ATHER ? `MTD retail by model (grey = % of units). Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.`
+    : "MTD retail by model — the top 5, the rest in Other (grey = % of units). Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.",
+  variant: IS_ATHER ? `MTD retail by model + variant — the top 6, the rest in Other (grey = % of units); Stack Pro = AtherStack Pro (incl. on the 450 Apex); With plan = ${PA_NAME} + ${PB_NAME}. Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.`
+    : `MTD retail by fuel and gearbox (grey = % of units); With plan = ${PA_NAME} + ${PB_NAME}. Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.`,
   colour: "MTD retail by colour — the top 6, the rest in Other (grey = % of units; DT = dual-tone). Green/red = 5 pts vs group (≥ 20 units). Swipe for more; tap a header to sort.",
 };
 function hyMovementOf(a, view) {
@@ -2302,7 +2510,9 @@ function HyMixSummary({ a }) {
     <MetricGrid testid="pm-summary" style={{ padding: "2px 0 12px" }}>
       <MetricBox label="Top model" value={<span style={ell}>{HY.M[mi].name}</span>} sub={`${pctS(div(a.mod[mi], a.u))} of retail`} testid="pm-sum-variant" />
       <MetricBox label="Top colour" value={<span style={ell}>{COLS[ci]}</span>} sub={`${pctS(div(a.col[ci], a.u))} of retail`} testid="pm-sum-colour" />
-      <MetricBox label={`${PLAN_FAMILY} attach`} value={pctS(a.planPct)} sub={`${PA_NAME} ${nIN(a.p2)} · ${PB_NAME} ${nIN(a.p5)}`} testid="pm-sum-plan" />
+      {IS_ATHER
+        ? <MetricBox label="AtherStack Pro" value={pctS(a.spPct)} sub={`${nIN(a.sp)} ${VEH_S(a.sp)} · ${PA_NAME} ${nIN(a.p2)} · ${PB_NAME} ${nIN(a.p5)}`} testid="pm-sum-plan" />
+        : <MetricBox label={`${PLAN_FAMILY} attach`} value={pctS(a.planPct)} sub={`${PA_NAME} ${nIN(a.p2)} · ${PB_NAME} ${nIN(a.p5)}`} testid="pm-sum-plan" />}
       <MetricBox label="Slow movers" value={nIN(slow.n)} after={`/ ${nIN(slow.of)} variants`}
         sub={`${nIN(slow.units)} units · ${inr(slow.value)} ex-showroom`} testid="pm-sum-slow" />
     </MetricGrid>
@@ -2346,7 +2556,7 @@ function ProductMixSection({ open }) {
     <>
       <div style={{ fontFamily: F, fontSize: 11, color: C.faint, margin: "0 0 9px 4px" }}>Product mix · MTD sales vs stock today</div>
       <MixCard view={view} setView={setView} />
-      {IS_HYUNDAI ? <HyPmTable view={view} setView={setView} open={open} /> : <PmTable view={view} setView={setView} open={open} />}
+      {MM ? <HyPmTable view={view} setView={setView} open={open} /> : <PmTable view={view} setView={setView} open={open} />}
     </>
   );
 }
@@ -2391,9 +2601,10 @@ function OutletScreen({ id, onBack, rates }) {
         {line("Avg premium", rs(a.premAvg), rsTone(a.premAvg, G.premAvg, a.retail, a.ins), rs(G.premAvg), `${nIN(a.ins)} policies · ${inr(a.insPrem)}`)}
         {line("In-house finance", pctS(a.finPct), rateTone(a.finPct, G.finPct, a.retail), pctS(G.finPct), `${pctS(a.finShare)} of loans · group ${pctS(G.finShare)}`)}
         {line("Avg loan", lakh(a.loanAvg), rsTone(a.loanAvg, G.loanAvg, a.retail, a.fin), lakh(G.loanAvg), `${nIN(a.fin)} loans · ${pctS(a.ltv)} LTV`)}
-        {line(`Add-ons ₹/${VEHICLE}`, rs(a.addPU), rsTone(a.addPU, G.addPU, a.retail), rs(G.addPU), `accessories + ${PLAN_FAMILY}`)}
+        {IS_ATHER && line("AtherStack Pro attach", pctS(a.spPct), rateTone(a.spPct, G.spPct, a.retail), pctS(G.spPct), `${nIN(a.spAll)} of ${nIN(a.retail)} ${VEH_S(a.retail)}`)}
+        {line(`Add-ons ₹/${VEHICLE}`, rs(a.addPU), rsTone(a.addPU, G.addPU, a.retail), rs(G.addPU), IS_ATHER ? "Stack Pro, warranty, accessories" : `accessories + ${PLAN_FAMILY}`)}
         {line(`Vehicle margin / ${VEHICLE}`, rs(a.vehPV), rsTone(a.vehPV, gi.vehPV, a.retail), rs(gi.vehPV), `after ${rs(a.discPV)} discount`)}
-        {line(`Income per ${VEHICLE}`, rs(a.totPV), rsTone(a.totPV, gi.totPV, a.retail), rs(gi.totPV), "incl. vehicle margin · Admin rates", true)}
+        {line(`Income per ${VEHICLE}`, rs(a.totPV), rsTone(a.totPV, gi.totPV, a.retail), rs(gi.totPV), "incl. vehicle margin · Admin rates", !IS_ATHER)}
         </MetricGrid>
       </Card>
       <SplitCard kind="ins" scope={outletScope} compact />
@@ -2568,7 +2779,7 @@ function AdminFieldsScreen({ cfs, setCfs, showToast }) {
 }
 /* Payout & margin rates — what the dealer group earns on each sale. In memory; Save recomputes
    Finance → Income per vehicle and the outlet pages. */
-const RATE_PCT = ["vm", "ins", "pay", "acc", "rc"];
+const RATE_PCT = ["vm", "ins", "pay", "acc", "rc", "sp"];
 function AdminRatesScreen({ rates, setRates, showToast }) {
   const toDraft = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, String(v)]));
   const [d, setD] = useState(() => toDraft(rates));
@@ -2593,6 +2804,7 @@ function AdminRatesScreen({ rates, setRates, showToast }) {
           box("file"), unit("per file"))}</Field>
         <Field label="Accessory margin">{row(box("acc"), unit("% of accessory sales"))}</Field>
         <Field label={`${PLAN_FAMILY} margin`}>{row(box("rc"), unit("% of plan sales"))}</Field>
+        {IS_ATHER && <Field label="AtherStack Pro margin">{row(box("sp"), unit("% of pack sales"))}</Field>}
         <div data-testid="rates-preview" data-value={gi.totPV} style={{ borderTop: `1px solid ${C.border}`, padding: "11px 0 12px", marginTop: 2 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
             <span style={{ flex: 1, fontFamily: F, fontSize: 12.5, fontWeight: 600, color: C.ink }}>Group income per {VEHICLE}</span>
